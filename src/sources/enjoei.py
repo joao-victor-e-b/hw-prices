@@ -7,8 +7,9 @@ own HTML); we send the same kind of query, no login. Search is loose (a
 keeps only results whose title names a hardware category.
 
 Enjoei shows no city on search results, and no card plan: the price is the
-listed price. Paging past the first page is untested (2026-12): the
-registry keeps ``max_pages: 1`` until it is.
+listed price. Paging works with the edge cursor ("50:N"; tested 2026-12-07,
+four pages, no repeats); results drift off-topic after page 1, so the
+registry caps broad scans at a few pages.
 """
 from __future__ import annotations
 

@@ -21,11 +21,11 @@ CallMeBot + ntfy with WhatsApp-sized batches, and offline tests on saved pages.
 | source | tier | runs on | state |
 |---|---|---|---|
 | **Kabum** | 1 | cloud | ✅ 8 category feeds (~11,000 listings), `__NEXT_DATA__` JSON, 100 per page |
-| **Enjoei** (used) | 2, promoted | cloud | ✅ public GraphQL search; first page per query only (paging untested) |
-| Mercado Livre | 1 | – | ⛔ HTML → account-verification wall; public API 403 without an OAuth token |
-| OLX | 1 | – | ⛔ 403 captcha (home IP) |
-| Pichau, Terabyte | 1 | – | ⛔ 403 Cloudflare challenge (home IP); stage B tests from Actions |
-| Amazon.com.br | 1 | – | search loads from home; module in stage B |
+| **Enjoei** (used) | 2, promoted | cloud | ✅ public GraphQL search; cursor paging (3 pages per query in broad scans) |
+| Mercado Livre | 1 | – | ⛔ HTML → account-verification wall (home and Actions); public API 403 without an OAuth token |
+| OLX | 1 | – | ⛔ 403 captcha (home and Actions) |
+| Pichau, Terabyte | 1 | – | ⛔ 403 Cloudflare challenge (home and Actions) |
+| Amazon.com.br | 1 | pc? | search loads from home, 503 from Actions; module in stage B |
 
 `python -m src.run --probe` (or the scan workflow's `probe` job) requests each
 registry source once, including the disabled ones, and reports what it got.
