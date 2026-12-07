@@ -133,7 +133,7 @@ def build(conn: sqlite3.Connection, items: list[dict], now: str, rules: dict | N
                            GROUP BY status""", (w1,)).fetchall()
     total = sum(x["n"] for x in seen) or 0
     by = {x["status"]: x["n"] for x in seen}
-    first = conn.execute("SELECT MIN(ts) AS t FROM observations").fetchone()["t"]
+    first = conn.execute("SELECT MIN(first_seen) AS t FROM listings").fetchone()["t"]
     head = [f"📊 *Hardware BR* — semana até {t_now.strftime('%d/%m/%Y')}",
             f"{total} anúncios vistos; {by.get('classified', 0)} classificados, "
             f"{by.get('ambiguous', 0)} ambíguos, {by.get('unclassified', 0)} sem modelo, "

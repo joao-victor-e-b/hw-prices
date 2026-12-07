@@ -46,12 +46,11 @@ class Deal:
     stats: WindowStats
 
 
-def window_stats(conn: sqlite3.Connection, keys: set[tuple[str, str]], group: str,
-                 since: str, until: str) -> WindowStats:
-    """Stats over observations in [since, until) of the given listings in
-    condition group ``group`` (in stock only)."""
-    if not keys:
-        return WindowStats(0, None, None, None)
+def window_lows(conn: sqlite3.Connection, group: str, since: str, until: str
+                ) -> dict[tuple[str, str], tuple[float, str]]:
+    """{(source, listing): (lowest cash price, first ts)} over the in-stock
+    observations in [since, until) of every listing in condition group
+    ``group``. One scan of the month files per group and run."""
     rows = conn.execute(
         """SELECT o.source_id, o.listing_id, MIN(o.price_cash) AS low, MIN(o.ts) AS first
            FROM observations o JOIN listings l USING (source_id, listing_id)
@@ -60,11 +59,23 @@ def window_stats(conn: sqlite3.Connection, keys: set[tuple[str, str]], group: st
            GROUP BY o.source_id, o.listing_id""".format(
             "'used','refurbished'" if group == "used" else "'new'"),
         (since, until)).fetchall()
-    rows = [r for r in rows if (r["source_id"], r["listing_id"]) in keys]
+    return {(r["source_id"], r["listing_id"]): (float(r["low"]), r["first"]) for r in rows}
+
+
+def window_stats(conn: sqlite3.Connection, keys: set[tuple[str, str]], group: str,
+                 since: str, until: str, lows: dict | None = None) -> WindowStats:
+    """Stats over observations in [since, until) of the given listings in
+    condition group ``group`` (in stock only). ``lows``: a precomputed
+    ``window_lows`` for the same group and window."""
+    if not keys:
+        return WindowStats(0, None, None, None)
+    if lows is None:
+        lows = window_lows(conn, group, since, until)
+    rows = [lows[k] for k in keys if k in lows]
     if not rows:
         return WindowStats(0, None, None, None)
-    lows = [float(r["low"]) for r in rows]
-    return WindowStats(len(rows), float(median(lows)), min(lows), min(r["first"] for r in rows))
+    prices = [r[0] for r in rows]
+    return WindowStats(len(rows), float(median(prices)), min(prices), min(r[1] for r in rows))
 
 
 def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classification]],
@@ -77,6 +88,7 @@ def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classificati
     idx = SpecIndex(conn)
     keys_cache: dict[str, set] = {}
     stats_cache: dict[tuple[str, str], WindowStats] = {}
+    lows_cache: dict[str, dict] = {}
     deals: list[Deal] = []
     suspects = []
     done: set[tuple] = set()
@@ -96,7 +108,10 @@ def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classificati
                 keys_cache[item["id"]] = matching_listings(conn, item, idx)
             sk = (item["id"], group)
             if sk not in stats_cache:
-                stats_cache[sk] = window_stats(conn, keys_cache[item["id"]], group, since, now)
+                if group not in lows_cache:
+                    lows_cache[group] = window_lows(conn, group, since, now)
+                stats_cache[sk] = window_stats(conn, keys_cache[item["id"]], group, since, now,
+                                               lows_cache[group])
             st = stats_cache[sk]
             price = float(raw.price_cash)
             if st.median and st.n_listings >= max(3, int(r.get("min_listings", 10)) // 2) \

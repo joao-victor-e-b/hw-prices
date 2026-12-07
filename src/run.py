@@ -241,8 +241,11 @@ def stats(samples: int = 8) -> None:
                           (samples,)):
         print(f"  {r['status']:12} {str(r['reason'])[:28]:28} {r['title'][:100]}")
     n = conn.execute("SELECT COUNT(*) FROM catalog").fetchone()[0]
-    o = conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
-    print(f"catalog models: {n}; observations: {o}; DB {config.DB_PATH.stat().st_size / 1e6:.1f} MB")
+    o = store.count_observations(config.DB_PATH)
+    files = store.month_files(config.DB_PATH)
+    sizes = ", ".join(f"{f.stem} {f.stat().st_size / 1e6:.1f}" for f in files)
+    print(f"catalog models: {n}; observations: {o}; hw.db {config.DB_PATH.stat().st_size / 1e6:.1f} MB; "
+          f"month files (MB): {sizes or 'none'}")
     conn.close()
 
 

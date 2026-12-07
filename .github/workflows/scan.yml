@@ -1,7 +1,7 @@
 name: scan
 
 # Short scheduled jobs (no long loop): each one scans, classifies, stores,
-# pings deals on ntfy and commits data/hw.db (src/gitsync.py). Writing runs
+# pings deals on ntfy and commits data/ (src/gitsync.py). Writing runs
 # share the hw-db concurrency group so two never push at once; the crons are
 # offset so they rarely queue. Scheduled runs sleep a random 0-10 min first.
 # Public repo -> Actions minutes are free.

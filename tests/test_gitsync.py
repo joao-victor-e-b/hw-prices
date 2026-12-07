@@ -19,9 +19,9 @@ class FakeGit:
     verb is the first git argument ('diff', 'pull', 'push', ...). The last rc
     repeats; unscripted verbs succeed. ``ahead`` is rev-list's stdout."""
 
-    def __init__(self, ahead="1", **script):
+    def __init__(self, ahead="1", status="", **script):
         self.script = {k: list(v) for k, v in script.items()}
-        self.ahead = ahead
+        self.ahead, self.status = ahead, status
         self.calls: list[list[str]] = []
 
     def __call__(self, cmd):
@@ -29,7 +29,7 @@ class FakeGit:
         verb = cmd[1]
         rcs = self.script.get(verb, [0])
         rc = rcs.pop(0) if len(rcs) > 1 else rcs[0]
-        out = self.ahead if verb == "rev-list" else ""
+        out = {"rev-list": self.ahead, "status": self.status}.get(verb, "")
         return subprocess.CompletedProcess(cmd, rc, out, "boom" if rc else "")
 
     def verbs(self):
@@ -47,9 +47,9 @@ def test_changed_db_is_committed_rebased_and_pushed():
     ok, sleeps = _sync(git)
     assert ok and sleeps == []
     assert git.verbs() == ["add", "diff", "commit", "pull", "rev-list", "push"]
-    assert git.calls[0] == ["git", "add", "--", "data/hw.db"]
+    assert git.calls[0] == ["git", "add", "--", "data"]          # hw.db + obs/ month files
     assert git.calls[2] == ["git", "commit", "-m", "data: price snapshot 2026-10-23T12:00:05Z",
-                            "--", "data/hw.db"]
+                            "--", "data"]
     assert git.calls[3] == ["git", "pull", "--rebase", "--autostash"]   # never -X theirs
 
 
@@ -236,21 +236,21 @@ def test_final_sync_is_one_fast_attempt():
 def test_pull_latest():
     git = FakeGit()
     assert gitsync.pull_latest(runner=git, db_path=DB) is True
-    assert git.calls == [["git", "diff", "--quiet", "HEAD", "--", "data/hw.db"],
+    assert git.calls == [["git", "status", "--porcelain", "--", "data"],
                          ["git", "pull", "--rebase", "--autostash"]]
     git = FakeGit(pull=[1], ahead="0")                # nothing local to merge
     assert gitsync.pull_latest(runner=git, db_path=DB) is False
-    assert git.verbs() == ["diff", "pull", "rebase", "rev-list"]   # aborted, never -X theirs
+    assert git.verbs() == ["status", "pull", "rebase", "rev-list"]   # aborted, never -X theirs
 
 
 # --- the PC watcher's clone outlives its runs (local role, Oct 2026) ------------
 
 def test_pull_latest_syncs_rows_an_interrupted_run_left_uncommitted():
-    git, synced = FakeGit(diff=[1]), []               # the DB differs from HEAD
+    git, synced = FakeGit(status="?? data/obs/2026-11.db"), []   # rows not committed
     ok = gitsync.pull_latest(runner=git, db_path=DB,
                              sync_fn=lambda db, runner=None: synced.append(db) or True)
     assert ok is True and synced == [DB]
-    assert git.verbs() == ["diff"]                    # no autostash pull at all
+    assert git.verbs() == ["status"]                  # no autostash pull at all
 
 
 def test_pull_latest_syncs_an_unpushed_snapshot_when_the_pull_fails():
@@ -258,7 +258,7 @@ def test_pull_latest_syncs_an_unpushed_snapshot_when_the_pull_fails():
     ok = gitsync.pull_latest(runner=git, db_path=DB,
                              sync_fn=lambda db, runner=None: synced.append(db) or True)
     assert ok is True and synced == [DB]
-    assert git.verbs() == ["diff", "pull", "rebase", "rev-list"]
+    assert git.verbs() == ["status", "pull", "rebase", "rev-list"]
 
 
 def _repo_pair(tmp_path):
@@ -371,3 +371,43 @@ def test_handover_keeps_both_watchers_rows_with_real_git(tmp_path, monkeypatch):
     alerts = {r[0] for r in conn.execute("SELECT listing_id FROM alerts_sent")}
     conn.close()
     assert obs == alerts == {"X", "A-final", "B-1"}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_new_month_files_on_both_sides_are_merged(tmp_path, monkeypatch):
+    """Both writers start the same new month file (and change hw.db) after
+    the last shared commit: every file is merged row by row, none dropped."""
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "--bare", str(remote))
+    _git(remote, "symbolic-ref", "HEAD", "refs/heads/main")
+    a, b = tmp_path / "a", tmp_path / "b"
+    _clone(remote, a)
+    _git(a, "checkout", "-b", "main")
+    (a / ".gitattributes").write_text("*.db binary\n")
+    _add_row(a / "data" / "hw.db", "X", "2026-10-31T23:00:00+00:00")
+    _git(a, "add", ".")
+    _git(a, "commit", "-m", "base")
+    _git(a, "push", "-u", "origin", "main")
+    _clone(remote, b)
+    _add_row(a / "data" / "hw.db", "A-nov", "2026-11-01T00:10:00+00:00")
+    _git(a, "add", ".")
+    _git(a, "commit", "-m", "A: first November snapshot")
+    _git(a, "push")
+    _add_row(b / "data" / "hw.db", "B-nov", "2026-11-01T23:20:00+00:00")
+    _add_row(b / "data" / "hw.db", "X", "2026-11-01T23:20:00+00:00")   # keepalive of X (24 h+)
+
+    monkeypatch.setattr(gitsync, "REPO_ROOT", b)
+    assert gitsync.sync_db(b / "data" / "hw.db", sleep=lambda s: None)
+    assert _git(b, "status", "--porcelain").stdout == ""
+
+    check = tmp_path / "check"
+    _clone(remote, check)
+    assert sorted(p.name for p in (check / "data" / "obs").iterdir()) == ["2026-10.db", "2026-11.db"]
+    conn = store.connect(check / "data" / "hw.db")
+    obs = sorted((r[0], r[1]) for r in conn.execute("SELECT listing_id, ts FROM observations"))
+    latest = {r[0]: r[1] for r in conn.execute("SELECT listing_id, ts FROM latest_obs")}
+    conn.close()
+    assert obs == [("A-nov", "2026-11-01T00:10:00+00:00"), ("B-nov", "2026-11-01T23:20:00+00:00"),
+                   ("X", "2026-10-31T23:00:00+00:00"), ("X", "2026-11-01T23:20:00+00:00")]
+    assert latest == {"X": "2026-11-01T23:20:00+00:00", "A-nov": "2026-11-01T00:10:00+00:00",
+                      "B-nov": "2026-11-01T23:20:00+00:00"}

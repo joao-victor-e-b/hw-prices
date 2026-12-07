@@ -113,7 +113,7 @@ def test_watch_matching_by_specs():
 
 
 def test_merge_db_rows(tmp_path):
-    a, b = tmp_path / "a.db", tmp_path / "b.db"
+    a, b = tmp_path / "a" / "hw.db", tmp_path / "b" / "hw.db"    # two clones
     for path, lid, ts in ((a, "x", "2026-11-01T00:00:00+00:00"), (b, "y", "2026-11-02T00:00:00+00:00")):
         conn = store.connect(path)
         store.init_db(conn)
@@ -125,9 +125,54 @@ def test_merge_db_rows(tmp_path):
     put(conn, raw("y", 4800, title="RTX 3090 24GB usada baixou"), "2026-11-03T00:00:00+00:00")
     conn.commit()
     conn.close()
-    store.merge_db_rows(a, b)
+    assert store.merge_db_rows(a, b)["latest_obs"] == 2          # x added, y newer
+    month = "obs/2026-11.db"
+    assert store.merge_db_rows(a.parent / month, b.parent / month) == {"observations": 2}
+    assert store.merge_db_rows(a.parent / month, b.parent / month) == {"observations": 0}
     conn = store.connect(b)
     assert {r[0] for r in conn.execute("SELECT listing_id FROM listings")} == {"x", "y"}
     y = conn.execute("SELECT * FROM listings WHERE listing_id='y'").fetchone()
     assert y["title"].endswith("baixou") and y["first_seen"].startswith("2026-11-02")
     assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 3
+
+    assert conn.execute("SELECT price_cash FROM latest_obs WHERE listing_id = 'y'").fetchone()[0] == 4800
+
+
+def test_month_files_and_attach_limit(tmp_path):
+    conn = db(tmp_path)
+    for m in range(1, 13):                                    # a year: more months than SQLite attaches
+        put(conn, raw(f"m{m}", 5000 + m), f"2026-{m:02d}-15T12:00:00+00:00")
+    conn.commit()
+    files = store.month_files(tmp_path / "t.db")
+    assert [f.stem for f in files] == [f"2026-{m:02d}" for m in range(1, 13)]
+    assert len(conn.months) <= 9
+    assert store.count_observations(tmp_path / "t.db") == 12
+    conn.close()
+    conn = store.connect(tmp_path / "t.db")                   # newest three months attached
+    assert sorted(conn.months) == ["2026-10", "2026-11", "2026-12"]
+    assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM latest_obs").fetchone()[0] == 12
+
+
+def test_single_file_layout_is_split(tmp_path):
+    import sqlite3
+    old = sqlite3.connect(tmp_path / "hw.db")                 # stage A's first layout
+    old.executescript("""CREATE TABLE observations (ts TIMESTAMP NOT NULL, source_id TEXT NOT NULL,
+        listing_id TEXT NOT NULL, price_cash NUMERIC, price_card NUMERIC, installments_n INTEGER,
+        installment_value NUMERIC, shipping NUMERIC, in_stock INTEGER,
+        PRIMARY KEY (source_id, listing_id, ts));
+        CREATE INDEX idx_obs_ts ON observations(ts);""")
+    old.executemany("INSERT INTO observations VALUES (?, 'kabum', ?, ?, NULL, NULL, NULL, NULL, 1)",
+                    [("2026-11-30T10:00:00+00:00", "1", 100), ("2026-12-01T10:00:00+00:00", "1", 90),
+                     ("2026-12-07T10:00:00+00:00", "2", 50)])
+    old.commit()
+    old.close()
+    conn = store.connect(tmp_path / "hw.db")
+    store.init_db(conn)
+    assert [f.stem for f in store.month_files(tmp_path / "hw.db")] == ["2026-11", "2026-12"]
+    assert conn.execute("SELECT name FROM main.sqlite_master WHERE name = 'observations'").fetchone() is None
+    assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 3
+    assert {r[0]: r[1] for r in conn.execute("SELECT listing_id, price_cash FROM latest_obs")} == {"1": 90, "2": 50}
+    # the next keepalive compares with latest_obs
+    assert not store.insert_observation(conn, RawListing("kabum", "2", "u", "t", price_cash=50.0, in_stock=True),
+                                        "2026-12-07T12:00:00+00:00")

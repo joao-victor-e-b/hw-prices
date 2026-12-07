@@ -1,19 +1,33 @@
-"""SQLite store (data/hw.db, committed to the repo).
+"""SQLite store, committed to the repo, in two parts.
 
-Tables:
+``data/hw.db``, the current state:
 - ``catalog``: one row per normalised model with its specs (JSON);
 - ``listings``: one row per listing ever seen (source + listing id): the
   title as seen, its classification (status, model or reason), condition,
   seller, city/state, first and last seen;
-- ``observations``: price and stock of a listing at a time (UTC). Stored on
-  change, plus one keepalive a day (rules.yaml cadence.keepalive_hours), so
-  an unchanged listing costs one row a day;
+- ``latest_obs``: each listing's latest observation (what a new one is
+  compared with);
 - ``run_log``: one row per source per job run (ok | blocked | error, counts);
 - ``alerts_sent``: the deal pings sent (dedup state).
 
+``data/obs/YYYY-MM.db``, the price history, one file per UTC month:
+- ``observations``: price and stock of a listing at a time (UTC). Stored on
+  change, plus one keepalive a day (rules.yaml cadence.keepalive_hours).
+
+Why split (measured 2026-12-07, docs/STORAGE.md): every run commits the DB
+to git. With the history inside one file whose primary-key index every
+daily keepalive touches, each commit's git delta grew with the history and
+the file would pass GitHub's 100 MB limit in about seven weeks. A month file
+is an append-only table with no index, so a run only appends pages, and it
+never changes again once its month is over.
+
+``connect`` attaches the newest few month files and puts a TEMP VIEW named
+``observations`` over them (UNION ALL), so readers query ``observations``
+as one table; ``insert_observation`` writes to the month of its timestamp.
+
 From S25: change-only snapshots, columns added in place for old DBs
 (``_ADDED_COLUMNS``) and ``merge_db_rows``, which gitsync uses when two
-writers' DB snapshots conflict.
+writers' snapshots conflict.
 """
 from __future__ import annotations
 
@@ -56,19 +70,18 @@ CREATE TABLE IF NOT EXISTS listings (
 CREATE INDEX IF NOT EXISTS idx_listings_model ON listings(model_id);
 CREATE INDEX IF NOT EXISTS idx_listings_cat ON listings(category, status);
 
-CREATE TABLE IF NOT EXISTS observations (
-  ts                 TIMESTAMP NOT NULL,
+CREATE TABLE IF NOT EXISTS latest_obs (
   source_id          TEXT NOT NULL,
   listing_id         TEXT NOT NULL,
-  price_cash         NUMERIC,          -- Pix / à vista / the only price shown
+  ts                 TIMESTAMP NOT NULL,
+  price_cash         NUMERIC,
   price_card         NUMERIC,
   installments_n     INTEGER,
   installment_value  NUMERIC,
-  shipping           NUMERIC,          -- NULL = not shown, 0 = free
+  shipping           NUMERIC,
   in_stock           INTEGER,
-  PRIMARY KEY (source_id, listing_id, ts)
+  PRIMARY KEY (source_id, listing_id)
 );
-CREATE INDEX IF NOT EXISTS idx_obs_ts ON observations(ts);
 
 CREATE TABLE IF NOT EXISTS run_log (
   ts            TIMESTAMP NOT NULL,
@@ -114,14 +127,107 @@ def parse_ts(ts: str) -> datetime:
     return datetime.fromisoformat(ts)
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+# ------------------------------------------------------------------ month files
+
+OBS_DIR = "obs"            # next to hw.db
+RECENT_MONTHS = 3          # attached by connect(): covers the 30-day windows
+_MAX_ATTACHED = 9          # SQLite's default limit is 10
+
+_OBS_COLS = ("ts", "source_id", "listing_id") + _OBS_FIELDS
+_OBS_TABLE = """CREATE TABLE IF NOT EXISTS {schema}.observations (
+  ts                 TIMESTAMP NOT NULL,
+  source_id          TEXT NOT NULL,
+  listing_id         TEXT NOT NULL,
+  price_cash         NUMERIC,          -- Pix / à vista / the only price shown
+  price_card         NUMERIC,
+  installments_n     INTEGER,
+  installment_value  NUMERIC,
+  shipping           NUMERIC,          -- NULL = not shown, 0 = free
+  in_stock           INTEGER
+)"""   # no primary key, no index: appends only touch the file's last pages
+
+
+class Conn(sqlite3.Connection):
+    """A connection that knows its month files (``obs_dir``) and which ones
+    are attached (month -> schema name)."""
+    obs_dir: Path
+    months: dict[str, str]
+
+
+def obs_dir(db_path: Path) -> Path:
+    return Path(db_path).parent / OBS_DIR
+
+
+def month_files(db_path: Path) -> list[Path]:
+    """The month files of the DB at ``db_path``, oldest first."""
+    d = obs_dir(db_path)
+    return sorted(d.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9].db")) if d.is_dir() else []
+
+
+def connect(db_path: Path, recent_months: int = RECENT_MONTHS) -> Conn:
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, factory=Conn)
     conn.row_factory = sqlite3.Row
+    conn.obs_dir = obs_dir(db_path)
+    conn.months = {}
+    for f in month_files(db_path)[-recent_months:] if recent_months else []:
+        _attach(conn, f.stem)
+    _refresh_view(conn)
     return conn
 
 
-def init_db(conn: sqlite3.Connection) -> None:
+def _schema(month: str) -> str:
+    return "o" + month.replace("-", "_")
+
+
+def _attach(conn: Conn, month: str) -> str:
+    schema = _schema(month)
+    conn.obs_dir.mkdir(parents=True, exist_ok=True)
+    conn.execute(f"ATTACH DATABASE ? AS {schema}", (str(conn.obs_dir / f"{month}.db"),))
+    conn.execute(_OBS_TABLE.format(schema=schema))
+    conn.months[month] = schema
+    return schema
+
+
+def _refresh_view(conn: Conn) -> None:
+    conn.execute("DROP VIEW IF EXISTS temp.observations")
+    if conn.months:
+        body = " UNION ALL ".join(f"SELECT * FROM {conn.months[m]}.observations"
+                                  for m in sorted(conn.months))
+    else:
+        body = "SELECT " + ", ".join("NULL" for _ in _OBS_COLS) + " WHERE 0"
+    conn.execute(f"CREATE TEMP VIEW observations ({', '.join(_OBS_COLS)}) AS {body}")
+
+
+def month_schema(conn: Conn, month: str) -> str:
+    """The schema of ``month``'s file, attached (and created) on demand.
+    ATTACH can't run inside a transaction, so pending writes are committed
+    first; the oldest attached month makes room past SQLite's limit."""
+    if month in conn.months:
+        return conn.months[month]
+    if conn.in_transaction:
+        conn.commit()
+    while len(conn.months) >= _MAX_ATTACHED:
+        oldest = min(conn.months)
+        conn.execute(f"DETACH DATABASE {conn.months.pop(oldest)}")
+    schema = _attach(conn, month)
+    _refresh_view(conn)
+    return schema
+
+
+def count_observations(db_path: Path) -> int:
+    n = 0
+    for f in month_files(db_path):
+        c = sqlite3.connect(f)
+        try:
+            n += c.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
+        finally:
+            c.close()
+    return n
+
+
+def init_db(conn: Conn) -> None:
     conn.executescript(_SCHEMA)
     for table, cols in _ADDED_COLUMNS.items():
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -129,6 +235,34 @@ def init_db(conn: sqlite3.Connection) -> None:
             if col not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     conn.commit()
+    if conn.execute("SELECT 1 FROM main.sqlite_master WHERE type = 'table' "
+                    "AND name = 'observations'").fetchone():
+        _split_observations(conn)
+
+
+def _split_observations(conn: Conn) -> None:
+    """One-off move from the single-file layout (stage A's first runs): the
+    rows of ``main.observations`` go to their month files, each listing's
+    newest row to ``latest_obs``; then the table is dropped and the file
+    vacuumed."""
+    cols = ", ".join(_OBS_COLS)
+    months = [r[0] for r in conn.execute(
+        "SELECT DISTINCT substr(ts, 1, 7) FROM main.observations ORDER BY 1")]
+    for m in months:
+        schema = month_schema(conn, m)
+        conn.execute(f"""INSERT INTO {schema}.observations ({cols})
+                         SELECT {cols} FROM main.observations WHERE substr(ts, 1, 7) = ?
+                         ORDER BY ts, source_id, listing_id""", (m,))
+    conn.execute(f"""INSERT OR REPLACE INTO latest_obs (source_id, listing_id, ts, {', '.join(_OBS_FIELDS)})
+                     SELECT o.source_id, o.listing_id, o.ts, {', '.join('o.' + f for f in _OBS_FIELDS)}
+                     FROM main.observations o JOIN (
+                       SELECT source_id, listing_id, MAX(ts) AS m FROM main.observations
+                       GROUP BY source_id, listing_id) l
+                     ON o.source_id = l.source_id AND o.listing_id = l.listing_id AND o.ts = l.m""")
+    conn.execute("DROP TABLE main.observations")
+    conn.commit()
+    conn.execute("VACUUM main")
+    print(f"[store] moved observations to {len(months)} month file(s): {', '.join(months)}")
 
 
 def _same(a, b) -> bool:
@@ -174,9 +308,8 @@ def upsert_listing(conn: sqlite3.Connection, raw: RawListing, c: Classification,
 
 
 def last_observation(conn: sqlite3.Connection, source_id: str, listing_id: str):
-    return conn.execute(
-        "SELECT * FROM observations WHERE source_id = ? AND listing_id = ? ORDER BY ts DESC LIMIT 1",
-        (source_id, listing_id)).fetchone()
+    return conn.execute("SELECT * FROM latest_obs WHERE source_id = ? AND listing_id = ?",
+                        (source_id, listing_id)).fetchone()
 
 
 def insert_observation(conn: sqlite3.Connection, raw: RawListing, ts: str,
@@ -194,10 +327,12 @@ def insert_observation(conn: sqlite3.Connection, raw: RawListing, ts: str,
         fresh = parse_ts(ts) - parse_ts(prev["ts"]) < timedelta(hours=keepalive_hours)
         if same and fresh:
             return False
-    conn.execute(
-        f"INSERT OR IGNORE INTO observations (ts, source_id, listing_id, {', '.join(_OBS_FIELDS)}) "
-        f"VALUES (?, ?, ?, {', '.join('?' * len(_OBS_FIELDS))})",
-        (ts, raw.source_id, raw.listing_id, *(row[f] for f in _OBS_FIELDS)))
+    vals = (ts, raw.source_id, raw.listing_id, *(row[f] for f in _OBS_FIELDS))
+    schema = month_schema(conn, ts[:7])
+    conn.execute(f"INSERT INTO {schema}.observations ({', '.join(_OBS_COLS)}) "
+                 f"VALUES ({', '.join('?' * len(_OBS_COLS))})", vals)
+    conn.execute(f"INSERT OR REPLACE INTO latest_obs (ts, source_id, listing_id, {', '.join(_OBS_FIELDS)}) "
+                 f"VALUES ({', '.join('?' * len(_OBS_COLS))})", vals)
     return True
 
 
@@ -224,23 +359,60 @@ def last_alert_price(conn: sqlite3.Connection, watch_id: str, source_id: str,
 
 # ------------------------------------------------------------------ merge
 
-_APPEND_ONLY = {"observations": ("source_id", "listing_id", "ts"),
-                "run_log": ("ts", "job", "source_id"),
+_APPEND_ONLY = {"run_log": ("ts", "job", "source_id"),
                 "alerts_sent": ("watch_id", "source_id", "listing_id", "ts")}
 
 
-def merge_db_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
-    """Merge ``src``'s rows into ``dst`` (gitsync's DB-conflict path):
-    append-only tables are unioned on their primary key; listings and catalog
-    rows take the newer ``last_seen`` and the older ``first_seen``. Returns
-    rows added/updated per table."""
+def _tables(path: Path) -> set[str]:
+    c = sqlite3.connect(path)
+    try:
+        return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        c.close()
+
+
+def merge_obs_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
+    """Union of two versions of a month file: ``src``'s rows that ``dst``
+    lacks are appended to ``dst`` (in time order)."""
     dst = sqlite3.connect(dst_path)
     try:
-        init_db_conn = dst
-        init_db_conn.row_factory = sqlite3.Row
-        init_db(init_db_conn)
+        dst.execute(_OBS_TABLE.format(schema="main"))
+        dst.execute("ATTACH DATABASE ? AS src", (str(src_path),))
+        cols = ", ".join(_OBS_COLS)
+        before = dst.total_changes
+        dst.execute(f"""INSERT INTO main.observations ({cols})
+                        SELECT {cols} FROM src.observations EXCEPT
+                        SELECT {cols} FROM main.observations ORDER BY 1, 2, 3""")
+        n = dst.total_changes - before
+        dst.commit()
+        dst.execute("DETACH DATABASE src")
+        return {"observations": n}
+    finally:
+        dst.close()
+
+
+def merge_db_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
+    """Merge ``src``'s rows into ``dst`` (gitsync's conflict path, one file at
+    a time). A month file: rows unioned. hw.db: run_log and alerts_sent
+    unioned on their primary key; ``latest_obs`` keeps the newer row; listings
+    and catalog rows take the newer ``last_seen`` and the older
+    ``first_seen``. Returns rows added/updated per table."""
+    src_tables = _tables(src_path)
+    if "observations" in src_tables and "listings" not in src_tables:
+        return merge_obs_rows(src_path, dst_path)
+    dst = connect(dst_path, recent_months=0)
+    try:
+        init_db(dst)
         dst.execute("ATTACH DATABASE ? AS src", (str(src_path),))
         counts: dict[str, int] = {}
+        before = dst.total_changes
+        cols = ", ".join(("source_id", "listing_id", "ts") + _OBS_FIELDS)
+        if "latest_obs" in src_tables:
+            dst.execute(f"""INSERT INTO main.latest_obs ({cols}) SELECT {cols} FROM src.latest_obs WHERE 1
+                            ON CONFLICT(source_id, listing_id) DO UPDATE SET
+                            {', '.join(f'{c} = excluded.{c}' for c in ('ts',) + _OBS_FIELDS)}
+                            WHERE excluded.ts > latest_obs.ts""")
+        counts["latest_obs"] = dst.total_changes - before
         for table in _APPEND_ONLY:
             before = dst.total_changes
             dst.execute(f"INSERT OR IGNORE INTO main.{table} SELECT * FROM src.{table}")

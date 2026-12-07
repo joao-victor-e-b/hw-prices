@@ -33,7 +33,7 @@ registry source once, including the disabled ones, and reports what it got.
 ## How it works
 
 ```
-sources (src/sources/*.py) ─► RawListing ─► classify.py ─► store.py (data/hw.db)
+sources (src/sources/*.py) ─► RawListing ─► classify.py ─► store.py (data/)
                                                    │              │
                                                    ▼              ▼
                                       deals.py (ntfy pings)   report.py (weekly WhatsApp)
@@ -71,15 +71,24 @@ stored listing, and `python -m src.run --stats` for counts and unclassified
 samples. On Kabum's full catalog (Dec 2026), 97.6 % of the in-scope hardware
 is classified.
 
-### Store (`data/hw.db`)
+### Store (`data/`)
 
-| table | what |
+| file / table | what |
 |---|---|
-| `catalog` | one row per model; specs as JSON |
-| `listings` | one row per listing ever seen: the title as seen, status, model or reason, condition, seller, city/UF, first and last seen |
-| `observations` | cash/Pix price, card price and installments, shipping, stock (UTC); written on change plus one keepalive a day |
-| `run_log` | per source per run: ok / blocked / error, counts, requests, seconds |
-| `alerts_sent` | deal pings sent (dedup) |
+| `hw.db` → `catalog` | one row per model; specs as JSON |
+| `hw.db` → `listings` | one row per listing ever seen: the title as seen, status, model or reason, condition, seller, city/UF, first and last seen |
+| `hw.db` → `latest_obs` | each listing's latest observation (what the next one is compared with) |
+| `hw.db` → `run_log` | per source per run: ok / blocked / error, counts, requests, seconds |
+| `hw.db` → `alerts_sent` | deal pings sent (dedup) |
+| `obs/YYYY-MM.db` → `observations` | cash/Pix price, card price and installments, shipping, stock (UTC); written on change plus one keepalive a day; one file per month |
+
+The price history is split into month files because every run commits the
+DB: in one file, each commit's git delta grew with the history and the file
+would have passed GitHub's 100 MB limit in about seven weeks. A month file is
+an append-only table with no index, so a run only appends to it, and it
+never changes once its month is over. Measurements and projection:
+[`docs/STORAGE.md`](docs/STORAGE.md). Code reads `observations` as one table
+(a TEMP view over the newest three month files).
 
 ### Focus list (`config/watchlist.yaml`)
 
@@ -125,8 +134,8 @@ HW_DB_PATH=/tmp/scratch.db python -m src.run --stats
 python -m src.run --report --dry-run
 ```
 
-Point `HW_DB_PATH` at a scratch file for experiments: `data/hw.db` belongs to
-the scheduled jobs.
+Point `HW_DB_PATH` at a scratch file for experiments (its month files go in
+an `obs/` folder next to it): `data/` belongs to the scheduled jobs.
 
 ## Secrets
 
@@ -148,7 +157,7 @@ catalog/gpu.yaml       GPU chips: memory sizes, bus width
 catalog/cpu.yaml       CPU cores/threads
 src/sources/           one module per source (kabum, enjoei)
 src/classify.py        title -> model
-src/store.py           SQLite schema, change-only snapshots, DB merge
+src/store.py           SQLite schema, month files, change-only snapshots, DB merge
 src/deals.py           deal rule;  src/notify.py  WhatsApp + ntfy
 src/report.py          weekly report;  src/gitsync.py  DB commit/push (from S25)
 src/run.py             CLI / orchestrator

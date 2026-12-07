@@ -1,13 +1,17 @@
-"""Commit + push the price DB (from S25's gitsync, unchanged in substance).
+"""Commit + push the price DB (from S25's gitsync; here the DB is a directory).
 
-Each writing job ends with ``sync_db``: stage and commit data/hw.db
-("data: price snapshot <UTC>"; nothing changed -> no commit), ``git pull
---rebase --autostash``, then push, retried 3 times. If the rebase stops on a
-DB conflict (another writer pushed a snapshot meanwhile: the laptop watcher,
-or a manual run), neither binary file may win: we abort, merge our rows into
-a copy of upstream's DB (``store.merge_db_rows``: append-only tables union,
-listings/catalog newer-wins), move onto upstream with ``reset --keep`` and
-commit the merged DB on top. A failed merge moves nothing. Nothing raises;
+Each writing job ends with ``sync_db``: stage and commit the DB directory,
+data/ (hw.db plus the month files obs/YYYY-MM.db; "data: price snapshot
+<UTC>"; nothing changed -> no commit), ``git pull --rebase --autostash``,
+then push, retried 3 times. If the rebase stops on a DB conflict (another
+writer pushed a snapshot meanwhile: the laptop watcher, or a manual run),
+neither binary file may win: we abort, and for every DB file that differs
+from upstream merge our rows into a copy of upstream's version
+(``store.merge_db_rows``: month files union; in hw.db append-only tables
+union, listings/catalog/latest_obs newer-wins; a file upstream lacks is
+taken as ours). Only when every file merged do we move onto upstream with
+``reset --keep`` and commit the merged files on top. A failed merge moves
+nothing. Nothing raises;
 every git call has a timeout. ``pull_latest`` runs before a job so it works
 on the newest DB (and merges what an interrupted run left behind).
 
@@ -93,18 +97,23 @@ def default_export(spec: str, dest: Path) -> bool:
         return False
 
 
+def _under(path: str, rel: str) -> bool:
+    return path == rel or path.startswith(rel.rstrip("/") + "/")
+
+
 def _db_conflict(run: Runner, rel: str) -> bool:
     cp = run(["git", "diff", "--name-only", "--diff-filter=U"])
-    return rel in (cp.stdout or "").split()
+    return any(_under(p, rel) for p in (cp.stdout or "").split())
 
 
-def _merge_onto_upstream(run: Runner, rel: str, db: Path, now: datetime | None,
+def _merge_onto_upstream(run: Runner, rel: str, now: datetime | None,
                          merge_fn: Callable[[Path, Path], dict],
                          export_fn: Callable[[str, Path], bool]) -> bool:
-    """Resolve a DB conflict by row merge: our snapshot's rows go into a copy of
-    upstream's DB first; only when that worked does the branch move onto
-    upstream and the merged DB get committed on top. Our commit only ever
-    touched the DB, so nothing else is lost by leaving it."""
+    """Resolve a DB conflict by row merge: for each DB file that differs from
+    upstream, our file's rows go into a copy of upstream's version first (a
+    file upstream lacks is copied as is); only when every file worked does the
+    branch move onto upstream and the merged files get committed on top. Our
+    commit only ever touched the DB, so nothing else is lost by leaving it."""
     run(["git", "rebase", "--abort"])
     cp = run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
     upstream = (cp.stdout or "").strip()
@@ -112,40 +121,55 @@ def _merge_onto_upstream(run: Runner, rel: str, db: Path, now: datetime | None,
     if cp.returncode != 0 or not upstream or not head:
         print(f"[git-sync] DB CONFLICT and no upstream to merge onto: {_why(cp)}")
         return False
-    fd, tmp = tempfile.mkstemp(suffix=".db", prefix="hw-upstream-")
-    os.close(fd)
+    diff = run(["git", "diff", "--name-only", upstream, "HEAD", "--", rel])
+    paths = [p for p in (diff.stdout or "").split() if _under(p, rel)]
+    merged: dict[str, str] = {}          # repo path -> merged temp file
     try:
-        if not export_fn(f"{upstream}:{rel}", Path(tmp)):
-            print(f"[git-sync] DB CONFLICT: could not read {upstream}:{rel}; "
-                  "local snapshot kept, retried next sync")
-            return False
-        try:
-            added = merge_fn(db, Path(tmp))   # our rows -> a copy of theirs
-        except Exception as e:
-            print(f"[git-sync] DB CONFLICT: merge failed ({type(e).__name__}: {e}); "
-                  "nothing moved, local snapshot kept")
-            return False
+        added = 0
+        for path in paths:
+            ours = REPO_ROOT / path
+            if not ours.exists():
+                continue                  # gone on our side: upstream's stays
+            fd, tmp = tempfile.mkstemp(suffix=".db", prefix="hw-upstream-")
+            os.close(fd)
+            merged[path] = tmp
+            if export_fn(f"{upstream}:{path}", Path(tmp)):
+                try:
+                    added += sum(merge_fn(ours, Path(tmp)).values())   # ours -> theirs
+                except Exception as e:
+                    print(f"[git-sync] DB CONFLICT: merging {path} failed "
+                          f"({type(e).__name__}: {e}); nothing moved, local snapshot kept")
+                    return False
+            elif run(["git", "cat-file", "-e", f"{upstream}:{path}"]).returncode != 0:
+                shutil.copyfile(ours, tmp)   # a file only we have (a new month)
+            else:
+                print(f"[git-sync] DB CONFLICT: could not read {upstream}:{path}; "
+                      "local snapshot kept, retried next sync")
+                return False
         cp = run(["git", "reset", "--keep", upstream])
         if cp.returncode != 0:
             print(f"[git-sync] DB CONFLICT: could not move onto {upstream} "
                   f"(local snapshot kept, retried next sync): {_why(cp)}")
             return False
         try:
-            shutil.copyfile(tmp, db)
+            for path, tmp in merged.items():
+                (REPO_ROOT / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(tmp, REPO_ROOT / path)
         except BaseException:
-            if run(["git", "reset", "--keep", head]).returncode != 0:
+            if run(["git", "reset", "--hard", head]).returncode != 0:
                 print(f"[git-sync] DB CONFLICT: restore failed; our snapshot is commit "
                       f"{head} (git reset --hard {head})")
             raise
         print(f"[git-sync] DB conflict with {upstream}: merged our rows into it "
-              f"({sum(added.values())} added/updated)")
+              f"({len(merged)} file(s), {added} rows added/updated)")
         return _commit_db(run, rel, f"data: price snapshot {_timestamp(now)} "
                                     "(merged with a concurrent snapshot)") is not False
     finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        for tmp in merged.values():
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def sync_db(db_path: Path | None = None, runner: Runner | None = None,
@@ -186,7 +210,7 @@ def _sync_db(db_path, runner, retries, now, sleep, final, merge_fn, export_fn,
     merge_fn = merge_fn or store.merge_db_rows
     export_fn = export_fn or default_export
     db = Path(db_path or config.DB_PATH)
-    rel = _repo_relative(db)
+    rel = _repo_relative(db.parent)       # the DB directory: hw.db + obs/
     if rel is None:
         print(f"[git-sync] {db} is outside the repo; skipped")
         return False
@@ -207,7 +231,7 @@ def _sync_db(db_path, runner, retries, now, sleep, final, merge_fn, export_fn,
         cp = run(["git", "pull", "--rebase", "--autostash"])
         if cp.returncode != 0:
             if not merged and _db_conflict(run, rel):
-                if not _merge_onto_upstream(run, rel, db, now, merge_fn, export_fn):
+                if not _merge_onto_upstream(run, rel, now, merge_fn, export_fn):
                     return False
                 merged = True
                 attempt -= 1   # the merge doesn't use up an attempt
@@ -249,8 +273,8 @@ def pull_latest(runner: Runner | None = None, db_path: Path | None = None,
     run = runner or default_runner
     sync = sync_fn or sync_db
     db = Path(db_path or config.DB_PATH)
-    rel = _repo_relative(db)
-    if rel is not None and run(["git", "diff", "--quiet", "HEAD", "--", rel]).returncode != 0:
+    rel = _repo_relative(db.parent)
+    if rel is not None and (run(["git", "status", "--porcelain", "--", rel]).stdout or "").strip():
         print("[git-sync] the DB holds rows an interrupted run never synced: "
               "syncing them before the first poll")
         return sync(db, runner=runner)
