@@ -5,9 +5,8 @@ name: report
 # got through on either channel.
 
 on:
-  # SCHEDULE OFF until the scans run on a schedule. To turn on, uncomment:
-  # schedule:
-  #   - cron: '0 12 * * 1'
+  schedule:
+    - cron: '0 12 * * 1'
   workflow_dispatch:
     inputs:
       dry:

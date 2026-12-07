@@ -68,8 +68,8 @@ and spec text. Its statuses:
 
 After changing the rules, run `python -m src.run --reclassify` to redo every
 stored listing, and `python -m src.run --stats` for counts and unclassified
-samples. On Kabum's full catalog (Dec 2026), 97.6 % of the in-scope hardware
-is classified.
+samples. On the first real scans (Dec 2026), 97.7 % of Kabum's in-scope
+listings are classified, and 77.8 % of Enjoei's (free-text titles).
 
 ### Store (`data/`)
 
