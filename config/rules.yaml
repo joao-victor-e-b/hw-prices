@@ -1,0 +1,26 @@
+# Every threshold in one place. Starting values: tune freely.
+
+deals:
+  # A focus item's condition needs this much history before the median rule runs.
+  min_history_days: 14
+  min_listings: 10            # distinct listings in the window
+  window_days: 30
+  below_median: 0.15          # notify at >= 15 % under the window's median ...
+  require_new_low: true       # ... and only if below every price seen in the window
+  suspect_below: 0.40         # under 40 % of the median: suspect (report only, no ping)
+  renotify_drop: 0.05         # the same listing pings again only after a further 5 % drop
+  # Prices compared: the cash/Pix price. Shipping is shown, never added.
+
+cadence:
+  keepalive_hours: 24         # an unchanged listing is re-stored once a day
+  focus_pages: 1              # search pages per focus query and source
+
+scope:
+  psu_min_watts: 650          # smaller PSUs are stored as out_of_scope
+
+report:
+  weekday: monday             # informational; the schedule lives in report.yml
+  max_chars: 900              # WhatsApp message size (CallMeBot); split above it
+  moves_top: 5                # largest drops / rises listed
+  min_listings_for_move: 3    # a model needs this many listings in both weeks
+  dashboard_url: ""           # filled once GitHub Pages is on (stage B)

@@ -1,0 +1,179 @@
+# GPU catalog. One entry per chip; `vram` lists the memory sizes it ships with
+# (GB). A chip with several sizes is split into one model per size, and a
+# listing that doesn't state its size is kept as `ambiguous` (5060 Ti 8 vs 16).
+#
+#   key     the chip as written, lowercase tokens. Its first token is a prefix
+#           (rtx, gtx, gt, rx, arc, quadro, tesla, radeon, instinct) that may be
+#           left out in a listing already known to be a GPU ("placa 3090"),
+#           unless `prefix_required: true`.
+#   bus     bus width in bits, or {vram: bits} when it differs per size.
+#   line    consumer | workstation | datacenter
+#   aliases other spellings, matched as written ("g210")
+#
+# A key never matches when another suffix follows it (ti, super, xt, xtx, gre,
+# ada, ...): "rtx 4070" doesn't match "rtx 4070 ti super".
+
+gpus:
+  # --- NVIDIA GeForce ---
+  - {key: "gt 210", brand: NVIDIA, name: "GeForce GT 210", vram: [1], bus: 64, aliases: ["g210"]}
+  - {key: "gt 710", brand: NVIDIA, name: "GeForce GT 710", vram: [1, 2], bus: 64}
+  - {key: "gt 730", brand: NVIDIA, name: "GeForce GT 730", vram: [2, 4], bus: 64}
+  - {key: "gt 1030", brand: NVIDIA, name: "GeForce GT 1030", vram: [2], bus: 64}
+  - {key: "gtx 750 ti", brand: NVIDIA, name: "GeForce GTX 750 Ti", vram: [2], bus: 128}
+  - {key: "gtx 1050", brand: NVIDIA, name: "GeForce GTX 1050", vram: [2], bus: 128}
+  - {key: "gtx 1050 ti", brand: NVIDIA, name: "GeForce GTX 1050 Ti", vram: [4], bus: 128}
+  - {key: "gtx 1060", brand: NVIDIA, name: "GeForce GTX 1060", vram: [3, 6], bus: 192}
+  - {key: "gtx 1070", brand: NVIDIA, name: "GeForce GTX 1070", vram: [8], bus: 256}
+  - {key: "gtx 1070 ti", brand: NVIDIA, name: "GeForce GTX 1070 Ti", vram: [8], bus: 256}
+  - {key: "gtx 1080", brand: NVIDIA, name: "GeForce GTX 1080", vram: [8], bus: 256}
+  - {key: "gtx 1080 ti", brand: NVIDIA, name: "GeForce GTX 1080 Ti", vram: [11], bus: 352}
+  - {key: "gtx 1630", brand: NVIDIA, name: "GeForce GTX 1630", vram: [4], bus: 64}
+  - {key: "gtx 1650", brand: NVIDIA, name: "GeForce GTX 1650", vram: [4], bus: 128}
+  - {key: "gtx 1650 super", brand: NVIDIA, name: "GeForce GTX 1650 Super", vram: [4], bus: 128}
+  - {key: "gtx 1660", brand: NVIDIA, name: "GeForce GTX 1660", vram: [6], bus: 192}
+  - {key: "gtx 1660 super", brand: NVIDIA, name: "GeForce GTX 1660 Super", vram: [6], bus: 192}
+  - {key: "gtx 1660 ti", brand: NVIDIA, name: "GeForce GTX 1660 Ti", vram: [6], bus: 192}
+  - {key: "rtx 2060", brand: NVIDIA, name: "GeForce RTX 2060", vram: [6, 12], bus: 192}
+  - {key: "rtx 2060 super", brand: NVIDIA, name: "GeForce RTX 2060 Super", vram: [8], bus: 256}
+  - {key: "rtx 2070", brand: NVIDIA, name: "GeForce RTX 2070", vram: [8], bus: 256}
+  - {key: "rtx 2070 super", brand: NVIDIA, name: "GeForce RTX 2070 Super", vram: [8], bus: 256}
+  - {key: "rtx 2080", brand: NVIDIA, name: "GeForce RTX 2080", vram: [8], bus: 256}
+  - {key: "rtx 2080 super", brand: NVIDIA, name: "GeForce RTX 2080 Super", vram: [8], bus: 256}
+  - {key: "rtx 2080 ti", brand: NVIDIA, name: "GeForce RTX 2080 Ti", vram: [11], bus: 352}
+  - {key: "rtx 3050", brand: NVIDIA, name: "GeForce RTX 3050", vram: [6, 8], bus: {6: 96, 8: 128}}
+  - {key: "rtx 3060", brand: NVIDIA, name: "GeForce RTX 3060", vram: [8, 12], bus: {8: 128, 12: 192}}
+  - {key: "rtx 3060 ti", brand: NVIDIA, name: "GeForce RTX 3060 Ti", vram: [8], bus: 256}
+  - {key: "rtx 3070", brand: NVIDIA, name: "GeForce RTX 3070", vram: [8], bus: 256}
+  - {key: "rtx 3070 ti", brand: NVIDIA, name: "GeForce RTX 3070 Ti", vram: [8], bus: 256}
+  - {key: "rtx 3080", brand: NVIDIA, name: "GeForce RTX 3080", vram: [10, 12], bus: {10: 320, 12: 384}}
+  - {key: "rtx 3080 ti", brand: NVIDIA, name: "GeForce RTX 3080 Ti", vram: [12], bus: 384}
+  - {key: "rtx 3090", brand: NVIDIA, name: "GeForce RTX 3090", vram: [24], bus: 384}
+  - {key: "rtx 3090 ti", brand: NVIDIA, name: "GeForce RTX 3090 Ti", vram: [24], bus: 384}
+  - {key: "rtx 4060", brand: NVIDIA, name: "GeForce RTX 4060", vram: [8], bus: 128}
+  - {key: "rtx 4060 ti", brand: NVIDIA, name: "GeForce RTX 4060 Ti", vram: [8, 16], bus: 128}
+  - {key: "rtx 4070", brand: NVIDIA, name: "GeForce RTX 4070", vram: [12], bus: 192}
+  - {key: "rtx 4070 super", brand: NVIDIA, name: "GeForce RTX 4070 Super", vram: [12], bus: 192}
+  - {key: "rtx 4070 ti", brand: NVIDIA, name: "GeForce RTX 4070 Ti", vram: [12], bus: 192}
+  - {key: "rtx 4070 ti super", brand: NVIDIA, name: "GeForce RTX 4070 Ti Super", vram: [16], bus: 256}
+  - {key: "rtx 4080", brand: NVIDIA, name: "GeForce RTX 4080", vram: [16], bus: 256}
+  - {key: "rtx 4080 super", brand: NVIDIA, name: "GeForce RTX 4080 Super", vram: [16], bus: 256}
+  - {key: "rtx 4090", brand: NVIDIA, name: "GeForce RTX 4090", vram: [24], bus: 384}
+  - {key: "rtx 5050", brand: NVIDIA, name: "GeForce RTX 5050", vram: [8], bus: 128}
+  - {key: "rtx 5060", brand: NVIDIA, name: "GeForce RTX 5060", vram: [8], bus: 128}
+  - {key: "rtx 5060 ti", brand: NVIDIA, name: "GeForce RTX 5060 Ti", vram: [8, 16], bus: 128}
+  - {key: "rtx 5070", brand: NVIDIA, name: "GeForce RTX 5070", vram: [12], bus: 192}
+  - {key: "rtx 5070 ti", brand: NVIDIA, name: "GeForce RTX 5070 Ti", vram: [16], bus: 256}
+  - {key: "rtx 5080", brand: NVIDIA, name: "GeForce RTX 5080", vram: [16], bus: 256}
+  - {key: "rtx 5090", brand: NVIDIA, name: "GeForce RTX 5090", vram: [32], bus: 512}
+
+  # --- NVIDIA workstation / datacenter ---
+  - {key: "quadro p2000", brand: NVIDIA, name: "Quadro P2000", vram: [5], bus: 160, line: workstation}
+  - {key: "quadro p4000", brand: NVIDIA, name: "Quadro P4000", vram: [8], bus: 256, line: workstation}
+  - {key: "quadro rtx 4000", brand: NVIDIA, name: "Quadro RTX 4000", vram: [8], bus: 256, line: workstation, prefix_required: true}
+  - {key: "quadro rtx 5000", brand: NVIDIA, name: "Quadro RTX 5000", vram: [16], bus: 256, line: workstation, prefix_required: true}
+  - {key: "quadro rtx 6000", brand: NVIDIA, name: "Quadro RTX 6000", vram: [24], bus: 384, line: workstation, prefix_required: true}
+  - {key: "quadro rtx 8000", brand: NVIDIA, name: "Quadro RTX 8000", vram: [48], bus: 384, line: workstation, prefix_required: true}
+  - {key: "nvidia t400", brand: NVIDIA, name: "NVIDIA T400", vram: [2, 4], bus: 64, line: workstation}
+  - {key: "nvidia t1000", brand: NVIDIA, name: "NVIDIA T1000", vram: [4, 8], bus: 128, line: workstation}
+  - {key: "rtx a400", brand: NVIDIA, name: "RTX A400", vram: [4], bus: 64, line: workstation}
+  - {key: "rtx a1000", brand: NVIDIA, name: "RTX A1000", vram: [8], bus: 128, line: workstation, aliases: ["quadro a1000", "nvidia a1000"]}
+  - {key: "rtx a2000", brand: NVIDIA, name: "RTX A2000", vram: [6, 12], bus: 192, line: workstation}
+  - {key: "rtx a4000", brand: NVIDIA, name: "RTX A4000", vram: [16], bus: 256, line: workstation}
+  - {key: "rtx a4500", brand: NVIDIA, name: "RTX A4500", vram: [20], bus: 320, line: workstation}
+  - {key: "rtx a5000", brand: NVIDIA, name: "RTX A5000", vram: [24], bus: 384, line: workstation}
+  - {key: "rtx a5500", brand: NVIDIA, name: "RTX A5500", vram: [24], bus: 384, line: workstation}
+  - {key: "rtx a6000", brand: NVIDIA, name: "RTX A6000", vram: [48], bus: 384, line: workstation}
+  - {key: "rtx 2000 ada", brand: NVIDIA, name: "RTX 2000 Ada", vram: [16], bus: 128, line: workstation, prefix_required: true}
+  - {key: "rtx 4000 ada", brand: NVIDIA, name: "RTX 4000 Ada", vram: [20], bus: 160, line: workstation, prefix_required: true}
+  - {key: "rtx 4000 sff ada", brand: NVIDIA, name: "RTX 4000 SFF Ada", vram: [20], bus: 160, line: workstation, prefix_required: true}
+  - {key: "rtx 4500 ada", brand: NVIDIA, name: "RTX 4500 Ada", vram: [24], bus: 192, line: workstation, prefix_required: true}
+  - {key: "rtx 5000 ada", brand: NVIDIA, name: "RTX 5000 Ada", vram: [32], bus: 256, line: workstation, prefix_required: true}
+  - {key: "rtx 6000 ada", brand: NVIDIA, name: "RTX 6000 Ada", vram: [48], bus: 384, line: workstation, prefix_required: true}
+  - {key: "rtx pro 2000", brand: NVIDIA, name: "RTX PRO 2000 Blackwell", vram: [16], bus: 128, line: workstation, prefix_required: true}
+  - {key: "rtx pro 4000", brand: NVIDIA, name: "RTX PRO 4000 Blackwell", vram: [24], bus: 192, line: workstation, prefix_required: true}
+  - {key: "rtx pro 4500", brand: NVIDIA, name: "RTX PRO 4500 Blackwell", vram: [32], bus: 256, line: workstation, prefix_required: true}
+  - {key: "rtx pro 5000", brand: NVIDIA, name: "RTX PRO 5000 Blackwell", vram: [48], bus: 384, line: workstation, prefix_required: true}
+  - {key: "rtx pro 6000", brand: NVIDIA, name: "RTX PRO 6000 Blackwell", vram: [96], bus: 512, line: workstation, prefix_required: true}
+  - {key: "tesla p40", brand: NVIDIA, name: "Tesla P40", vram: [24], bus: 384, line: datacenter}
+  - {key: "tesla p100", brand: NVIDIA, name: "Tesla P100", vram: [12, 16], bus: 4096, line: datacenter}
+  - {key: "tesla t4", brand: NVIDIA, name: "Tesla T4", vram: [16], bus: 256, line: datacenter}
+  - {key: "tesla v100", brand: NVIDIA, name: "Tesla V100", vram: [16, 32], bus: 4096, line: datacenter}
+  - {key: "nvidia a100", brand: NVIDIA, name: "NVIDIA A100", vram: [40, 80], bus: 5120, line: datacenter}
+  - {key: "nvidia a800", brand: NVIDIA, name: "NVIDIA A800", vram: [40, 80], bus: 5120, line: datacenter, aliases: ["quadro a800"]}
+  - {key: "nvidia l4", brand: NVIDIA, name: "NVIDIA L4", vram: [24], bus: 192, line: datacenter, prefix_required: true}
+  - {key: "nvidia l40s", brand: NVIDIA, name: "NVIDIA L40S", vram: [48], bus: 384, line: datacenter}
+  - {key: "nvidia h100", brand: NVIDIA, name: "NVIDIA H100", vram: [80, 94], bus: 5120, line: datacenter}
+
+  # --- AMD Radeon ---
+  - {key: "rx 550", brand: AMD, name: "Radeon RX 550", vram: [2, 4], bus: 128}
+  - {key: "rx 560", brand: AMD, name: "Radeon RX 560", vram: [2, 4], bus: 128}
+  - {key: "rx 570", brand: AMD, name: "Radeon RX 570", vram: [4, 8], bus: 256}
+  - {key: "rx 580", brand: AMD, name: "Radeon RX 580", vram: [4, 8], bus: 256}
+  - {key: "rx 590", brand: AMD, name: "Radeon RX 590", vram: [8], bus: 256}
+  - {key: "rx 5500 xt", brand: AMD, name: "Radeon RX 5500 XT", vram: [4, 8], bus: 128}
+  - {key: "rx 5600 xt", brand: AMD, name: "Radeon RX 5600 XT", vram: [6], bus: 192}
+  - {key: "rx 5700", brand: AMD, name: "Radeon RX 5700", vram: [8], bus: 256}
+  - {key: "rx 5700 xt", brand: AMD, name: "Radeon RX 5700 XT", vram: [8], bus: 256}
+  - {key: "rx 6400", brand: AMD, name: "Radeon RX 6400", vram: [4], bus: 64}
+  - {key: "rx 6500 xt", brand: AMD, name: "Radeon RX 6500 XT", vram: [4, 8], bus: 64}
+  - {key: "rx 6600", brand: AMD, name: "Radeon RX 6600", vram: [8], bus: 128}
+  - {key: "rx 6600 xt", brand: AMD, name: "Radeon RX 6600 XT", vram: [8], bus: 128}
+  - {key: "rx 6650 xt", brand: AMD, name: "Radeon RX 6650 XT", vram: [8], bus: 128}
+  - {key: "rx 6700", brand: AMD, name: "Radeon RX 6700", vram: [10], bus: 160}
+  - {key: "rx 6700 xt", brand: AMD, name: "Radeon RX 6700 XT", vram: [12], bus: 192}
+  - {key: "rx 6750 xt", brand: AMD, name: "Radeon RX 6750 XT", vram: [12], bus: 192}
+  - {key: "rx 6750 gre", brand: AMD, name: "Radeon RX 6750 GRE", vram: [10, 12], bus: {10: 160, 12: 192}}
+  - {key: "rx 6800", brand: AMD, name: "Radeon RX 6800", vram: [16], bus: 256}
+  - {key: "rx 6800 xt", brand: AMD, name: "Radeon RX 6800 XT", vram: [16], bus: 256}
+  - {key: "rx 6900 xt", brand: AMD, name: "Radeon RX 6900 XT", vram: [16], bus: 256}
+  - {key: "rx 6950 xt", brand: AMD, name: "Radeon RX 6950 XT", vram: [16], bus: 256}
+  - {key: "rx 7600", brand: AMD, name: "Radeon RX 7600", vram: [8], bus: 128}
+  - {key: "rx 7600 xt", brand: AMD, name: "Radeon RX 7600 XT", vram: [16], bus: 128}
+  - {key: "rx 7650 gre", brand: AMD, name: "Radeon RX 7650 GRE", vram: [8], bus: 128}
+  - {key: "rx 7700", brand: AMD, name: "Radeon RX 7700", vram: [16], bus: 256}
+  - {key: "rx 7700 xt", brand: AMD, name: "Radeon RX 7700 XT", vram: [12], bus: 192}
+  - {key: "rx 7800 xt", brand: AMD, name: "Radeon RX 7800 XT", vram: [16], bus: 256}
+  - {key: "rx 7900 gre", brand: AMD, name: "Radeon RX 7900 GRE", vram: [16], bus: 256}
+  - {key: "rx 7900 xt", brand: AMD, name: "Radeon RX 7900 XT", vram: [20], bus: 320}
+  - {key: "rx 7900 xtx", brand: AMD, name: "Radeon RX 7900 XTX", vram: [24], bus: 384}
+  - {key: "rx 9050", brand: AMD, name: "Radeon RX 9050", vram: [8], bus: 128}
+  - {key: "rx 9060", brand: AMD, name: "Radeon RX 9060", vram: [8], bus: 128}
+  - {key: "rx 9060 xt", brand: AMD, name: "Radeon RX 9060 XT", vram: [8, 16], bus: 128}
+  - {key: "rx 9070", brand: AMD, name: "Radeon RX 9070", vram: [16], bus: 256}
+  - {key: "rx 9070 gre", brand: AMD, name: "Radeon RX 9070 GRE", vram: [12], bus: 192}
+  - {key: "rx 9070 xt", brand: AMD, name: "Radeon RX 9070 XT", vram: [16], bus: 256}
+  - {key: "radeon pro w6800", brand: AMD, name: "Radeon Pro W6800", vram: [32], bus: 256, line: workstation}
+  - {key: "radeon pro w7600", brand: AMD, name: "Radeon Pro W7600", vram: [8], bus: 128, line: workstation}
+  - {key: "radeon pro w7700", brand: AMD, name: "Radeon Pro W7700", vram: [16], bus: 256, line: workstation}
+  - {key: "radeon pro w7800", brand: AMD, name: "Radeon Pro W7800", vram: [32, 48], bus: 256, line: workstation}
+  - {key: "radeon pro w7900", brand: AMD, name: "Radeon Pro W7900", vram: [48], bus: 384, line: workstation}
+  - {key: "radeon ai pro r9700", brand: AMD, name: "Radeon AI PRO R9700", vram: [32], bus: 256, line: workstation}
+  - {key: "instinct mi50", brand: AMD, name: "Instinct MI50", vram: [16, 32], bus: 4096, line: datacenter}
+  - {key: "instinct mi60", brand: AMD, name: "Instinct MI60", vram: [32], bus: 4096, line: datacenter}
+  - {key: "instinct mi100", brand: AMD, name: "Instinct MI100", vram: [32], bus: 4096, line: datacenter}
+
+  # --- Intel Arc ---
+  - {key: "arc a310", brand: Intel, name: "Arc A310", vram: [4], bus: 64}
+  - {key: "arc a380", brand: Intel, name: "Arc A380", vram: [6], bus: 96}
+  - {key: "arc a580", brand: Intel, name: "Arc A580", vram: [8], bus: 256}
+  - {key: "arc a750", brand: Intel, name: "Arc A750", vram: [8], bus: 256}
+  - {key: "arc a770", brand: Intel, name: "Arc A770", vram: [8, 16], bus: 256}
+  - {key: "arc b570", brand: Intel, name: "Arc B570", vram: [10], bus: 160}
+  - {key: "arc b580", brand: Intel, name: "Arc B580", vram: [12], bus: 192}
+  - {key: "arc pro b50", brand: Intel, name: "Arc Pro B50", vram: [16], bus: 128, line: workstation}
+  - {key: "arc pro b60", brand: Intel, name: "Arc Pro B60", vram: [24], bus: 192, line: workstation}
+
+  # --- legacy / budget (kept so they don't clutter "unclassified") ---
+  - {key: "gt 220", brand: NVIDIA, name: "GeForce GT 220", vram: [1], bus: 128, line: legacy}
+  - {key: "gt 240", brand: NVIDIA, name: "GeForce GT 240", vram: [1], bus: 128, line: legacy}
+  - {key: "gt 340", brand: NVIDIA, name: "GeForce GT 340", vram: [1], bus: 128, line: legacy}
+  - {key: "gt 610", brand: NVIDIA, name: "GeForce GT 610", vram: [1, 2], bus: 64, line: legacy}
+  - {key: "gt 705", brand: NVIDIA, name: "GeForce GT 705", vram: [1, 2], bus: 64, line: legacy}
+  - {key: "gt 740", brand: NVIDIA, name: "GeForce GT 740", vram: [1, 2, 4], bus: 128, line: legacy}
+  - {key: "gtx 750", brand: NVIDIA, name: "GeForce GTX 750", vram: [1, 2, 4], bus: 128, line: legacy}
+  - {key: "radeon r5 220", brand: AMD, name: "Radeon R5 220", vram: [1, 2], bus: 64, line: legacy}
+  - {key: "radeon r5 230", brand: AMD, name: "Radeon R5 230", vram: [1, 2], bus: 64, line: legacy}
+  - {key: "radeon r7 240", brand: AMD, name: "Radeon R7 240", vram: [2, 4], bus: 128, line: legacy, aliases: ["r7200 series r7240", "r7240"]}
+  - {key: "radeon r7 350", brand: AMD, name: "Radeon R7 350", vram: [2, 4], bus: 128, line: legacy}
+  - {key: "radeon hd 6570", brand: AMD, name: "Radeon HD 6570", vram: [1, 2, 4], bus: 128, line: legacy}
+  - {key: "radeon hd 7670", brand: AMD, name: "Radeon HD 7670", vram: [1, 2, 4], bus: 128, line: legacy}

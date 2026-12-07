@@ -1,0 +1,92 @@
+name: scan
+
+# Short scheduled jobs (no long loop): each one scans, classifies, stores,
+# pings deals on ntfy and commits data/hw.db (src/gitsync.py). Writing runs
+# share the hw-db concurrency group so two never push at once; the crons are
+# offset so they rarely queue. Scheduled runs sleep a random 0-10 min first.
+# Public repo -> Actions minutes are free.
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'         # focus list, used: every 3 h
+    - cron: '47 1,7,13,19 * * *'   # focus list, new: every 6 h
+    - cron: '23 5,17 * * *'        # broad category scan: twice a day
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "broad | focus-used | focus-new | dry-broad (no pings, no commit) | probe | test-alert"
+        type: choice
+        options: [broad, focus-used, focus-new, dry-broad, probe, test-alert]
+        default: broad
+      sources:
+        description: "comma-separated source ids (empty = all enabled for the cloud)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: ${{ (github.event_name == 'schedule' || contains(fromJSON('["broad","focus-used","focus-new"]'), inputs.job)) && 'hw-db' || format('hw-manual-{0}', github.run_id) }}
+      cancel-in-progress: false
+    env:
+      PYTHONUNBUFFERED: "1"
+      CALLMEBOT_PHONE:  ${{ secrets.CALLMEBOT_PHONE }}
+      CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+      NTFY_TOPIC:       ${{ secrets.NTFY_TOPIC }}
+      SOURCES:          ${{ inputs.sources }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Git identity for DB snapshots
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Pick the job
+        id: pick
+        run: |
+          case "${{ github.event.schedule }}" in
+            '17 */3 * * *')       echo "job=focus-used" >> "$GITHUB_OUTPUT" ;;
+            '47 1,7,13,19 * * *') echo "job=focus-new"  >> "$GITHUB_OUTPUT" ;;
+            '23 5,17 * * *')      echo "job=broad"      >> "$GITHUB_OUTPUT" ;;
+            *)                    echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Scan (commits the DB)
+        if: contains(fromJSON('["broad","focus-used","focus-new"]'), steps.pick.outputs.job)
+        run: |
+          args="--scan ${{ steps.pick.outputs.job }} --git-sync --max-minutes 75"
+          if [ "${{ github.event_name }}" = "schedule" ]; then args="$args --jitter 600"; fi
+          if [ -n "$SOURCES" ]; then args="$args --sources $SOURCES"; fi
+          exec python -m src.run $args
+
+      - name: Dry broad scan (no pings, nothing committed)
+        if: steps.pick.outputs.job == 'dry-broad'
+        run: |
+          if [ -n "$SOURCES" ]; then python -m src.run --scan broad --dry-run --sources "$SOURCES"; else python -m src.run --scan broad --dry-run; fi
+          python -m src.run --stats
+
+      - name: Probe every registry source once (reachability from GitHub's IPs)
+        if: steps.pick.outputs.job == 'probe'
+        run: |
+          if [ -n "$SOURCES" ]; then python -m src.run --probe --sources "$SOURCES"; else python -m src.run --probe; fi
+
+      - name: Test alert
+        if: steps.pick.outputs.job == 'test-alert'
+        run: python -m src.run --test-alert

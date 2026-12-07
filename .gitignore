@@ -1,0 +1,24 @@
+# Secrets — NEVER commit
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local scratch
+*.log
+logs/
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/*.lock
+.claude/

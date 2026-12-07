@@ -1,0 +1,99 @@
+# Sources. A new source = a module in src/sources/ + an entry here.
+#
+#   id          unique source id (stored with every listing)
+#   module      src/sources/<module>.py exposing SOURCE (null = not built yet)
+#   enabled     false = skipped (the entry and its notes are kept)
+#   runs_on     cloud | pc: where it can fetch from (tested both ways)
+#   tier        1 | 2 | 3 (the brief's tiers)
+#   gap_s       seconds between two requests to this site (± 30 % jitter)
+#   max_pages   cap per category path / query
+#   categories  {our category: [site paths or search terms]} for the broad scan
+#   probe_url   what `--probe` fetches once to test reachability
+#   notes       how it was tested, and how it failed if it did
+
+sources:
+  - id: kabum
+    module: kabum
+    tier: 1
+    runs_on: cloud
+    gap_s: 5
+    max_pages: 60
+    probe_url: https://www.kabum.com.br/hardware/placa-de-video-vga
+    categories:
+      gpu: [hardware/placa-de-video-vga]
+      cpu: [hardware/processadores]
+      mobo: [hardware/placas-mae]
+      ram: [hardware/memoria-ram]
+      storage: [hardware/ssd-2-5, hardware/disco-rigido-hd]
+      psu: [hardware/fontes]
+      ups: [busca/nobreak]
+      pc: [computadores/pc]
+    notes: >
+      2026-12-07, home IP: category pages 200 with __NEXT_DATA__ (100 items/page).
+      Mini PCs, Mac mini, workstations and DGX Spark sit under computadores/pc.
+
+  - id: enjoei
+    module: enjoei
+    tier: 2
+    runs_on: cloud
+    gap_s: 6
+    max_pages: 1
+    page_size: 50
+    probe_url: https://www.enjoei.com.br/s?q=rtx%203090
+    categories:
+      gpu: [placa de video, rtx, radeon rx]
+      cpu: [processador ryzen, processador intel core, xeon]
+      mobo: [placa mae am5, placa mae am4, placa mae lga1700]
+      ram: [memoria ddr5, memoria ddr4]
+      storage: [ssd nvme, ssd 2tb]
+      psu: [fonte 850w, fonte 1000w, fonte gold]
+      ups: [nobreak]
+      pc: [pc gamer, workstation, mini pc, mac mini, mac studio]
+    notes: >
+      Promoted from Tier 2 as stage A's used marketplace: Mercado Livre and OLX
+      failed from home (see below). Public GraphQL search, no login; 2026-12-07
+      home IP: 200 with listings. Paging past page 1 untested -> max_pages 1.
+
+  - id: mercadolivre
+    module: null
+    tier: 1
+    enabled: false
+    runs_on: null
+    probe_url: https://lista.mercadolivre.com.br/rtx-3090
+    notes: >
+      2026-12-07, home IP: the listing page redirects to
+      /gz/account-verification (bot wall); the public API
+      api.mercadolibre.com/sites/MLB/search answers 403 "forbidden" without
+      an OAuth token (a login: not allowed). Actions: to test.
+
+  - id: olx
+    module: null
+    tier: 1
+    enabled: false
+    runs_on: null
+    probe_url: https://www.olx.com.br/informatica/placas-de-video?q=rtx%203090
+    notes: "2026-12-07, home IP: HTTP 403 captcha page. Actions: to test."
+
+  - id: pichau
+    module: null
+    tier: 1
+    enabled: false
+    runs_on: null
+    probe_url: https://www.pichau.com.br/hardware/placa-de-video
+    notes: "2026-12-07, home IP: HTTP 403 Cloudflare 'Just a moment' challenge. Actions: to test (stage B)."
+
+  - id: terabyte
+    module: null
+    tier: 1
+    enabled: false
+    runs_on: null
+    probe_url: https://www.terabyteshop.com.br/hardware/placas-de-video
+    notes: "2026-12-07, home IP: HTTP 403 Cloudflare 'Just a moment' challenge. Actions: to test (stage B)."
+
+  - id: amazon
+    module: null
+    tier: 1
+    enabled: false
+    runs_on: null
+    probe_url: https://www.amazon.com.br/s?k=rtx+3090
+    notes: "2026-12-07, home IP: search page 200 with prices. Module in stage B."

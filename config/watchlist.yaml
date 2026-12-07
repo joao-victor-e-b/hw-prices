@@ -1,0 +1,265 @@
+# The focus list. Edit freely: it's re-read on every run, no code change needed.
+#
+#   id           unique, stable (alerts are deduplicated per id)
+#   category     gpu | cpu | mobo | ram | storage | psu | ups | pc
+#   name         shown in the report and the notifications
+#   match        which classified listings count. All given rules must hold:
+#                  models: [catalog model ids]      any of them
+#                  specs:  {spec: value | [values]} equal (a list = any of)
+#                  min:    {spec: number}           >=
+#                  max:    {spec: number}           <=
+#                Specs are the model's (catalog) overlaid with the listing's
+#                (machines: machine_class, cpu, cores, gpu_chip, ram_gb, ...).
+#   condition    new | used | any   (used includes refurbished)
+#   alert_below  R$ price: ping at or below it (empty = only the median rule)
+#   queries      search terms for the focus scans (sites with a search)
+#   notes        free text
+
+items:
+  # ---------------- CPUs
+  - id: cpu-9950x
+    category: cpu
+    name: Ryzen 9 9950X
+    match: {models: [cpu-ryzen-9950x]}
+    condition: any
+    alert_below:
+    queries: [ryzen 9 9950x]
+    notes:
+  - id: cpu-9950x3d
+    category: cpu
+    name: Ryzen 9 9950X3D
+    match: {models: [cpu-ryzen-9950x3d]}
+    condition: any
+    alert_below:
+    queries: [ryzen 9 9950x3d]
+    notes:
+  - id: cpu-9900x
+    category: cpu
+    name: Ryzen 9 9900X
+    match: {models: [cpu-ryzen-9900x]}
+    condition: any
+    alert_below:
+    queries: [ryzen 9 9900x]
+    notes:
+  - id: cpu-7950x-used
+    category: cpu
+    name: Ryzen 9 7950X (usado)
+    match: {models: [cpu-ryzen-7950x]}
+    condition: used
+    alert_below:
+    queries: [ryzen 9 7950x]
+    notes:
+  - id: cpu-5950x
+    category: cpu
+    name: Ryzen 9 5950X
+    match: {models: [cpu-ryzen-5950x]}
+    condition: any
+    alert_below:
+    queries: [ryzen 9 5950x]
+    notes:
+
+  # ---------------- GPUs
+  - id: gpu-3090-used
+    category: gpu
+    name: RTX 3090 24GB (usada)
+    match: {models: [gpu-rtx-3090-24gb]}
+    condition: used
+    alert_below:
+    queries: [rtx 3090]
+    notes:
+  - id: gpu-3090ti-used
+    category: gpu
+    name: RTX 3090 Ti 24GB (usada)
+    match: {models: [gpu-rtx-3090-ti-24gb]}
+    condition: used
+    alert_below:
+    queries: [rtx 3090 ti]
+    notes:
+  - id: gpu-4090
+    category: gpu
+    name: RTX 4090 24GB
+    match: {models: [gpu-rtx-4090-24gb]}
+    condition: any
+    alert_below:
+    queries: [rtx 4090]
+    notes:
+  - id: gpu-5060ti-16
+    category: gpu
+    name: RTX 5060 Ti 16GB
+    match: {models: [gpu-rtx-5060-ti-16gb]}
+    condition: any
+    alert_below:
+    queries: [rtx 5060 ti 16gb]
+    notes:
+  - id: gpu-5070ti
+    category: gpu
+    name: RTX 5070 Ti 16GB
+    match: {models: [gpu-rtx-5070-ti-16gb]}
+    condition: any
+    alert_below:
+    queries: [rtx 5070 ti]
+    notes:
+  - id: gpu-5080
+    category: gpu
+    name: RTX 5080 16GB
+    match: {models: [gpu-rtx-5080-16gb]}
+    condition: any
+    alert_below:
+    queries: [rtx 5080]
+    notes:
+  - id: gpu-5090
+    category: gpu
+    name: RTX 5090 32GB
+    match: {models: [gpu-rtx-5090-32gb]}
+    condition: any
+    alert_below:
+    queries: [rtx 5090]
+    notes:
+  - id: gpu-7900xtx
+    category: gpu
+    name: Radeon RX 7900 XTX 24GB
+    match: {models: [gpu-rx-7900-xtx-24gb]}
+    condition: any
+    alert_below:
+    queries: [rx 7900 xtx]
+    notes:
+  - id: gpu-a5000-used
+    category: gpu
+    name: RTX A5000 24GB (usada)
+    match: {models: [gpu-rtx-a5000-24gb]}
+    condition: used
+    alert_below:
+    queries: [rtx a5000]
+    notes:
+  - id: gpu-a6000-used
+    category: gpu
+    name: RTX A6000 48GB (usada)
+    match: {models: [gpu-rtx-a6000-48gb]}
+    condition: used
+    alert_below:
+    queries: [rtx a6000]
+    notes:
+
+  # ---------------- RAM
+  - id: ram-ddr5-2x32
+    category: ram
+    name: DDR5 2x32GB
+    match: {specs: {ram_type: DDR5, kit_n: 2, module_gb: 32, registered: false}}
+    condition: any
+    alert_below:
+    queries: [memoria ddr5 64gb 2x32gb]
+    notes:
+  - id: ram-ddr5-2x48
+    category: ram
+    name: DDR5 2x48GB
+    match: {specs: {ram_type: DDR5, kit_n: 2, module_gb: 48, registered: false}}
+    condition: any
+    alert_below:
+    queries: [memoria ddr5 96gb 2x48gb]
+    notes:
+  - id: ram-ddr4-2x32
+    category: ram
+    name: DDR4 2x32GB
+    match: {specs: {ram_type: DDR4, kit_n: 2, module_gb: 32, registered: false}}
+    condition: any
+    alert_below:
+    queries: [memoria ddr4 64gb 2x32gb]
+    notes:
+
+  # ---------------- Motherboard
+  - id: mobo-am5-4dimm
+    category: mobo
+    name: Placa-mãe AM5 com 4 slots de RAM
+    match: {specs: {socket: AM5}, min: {dimm_slots: 4}}
+    condition: any
+    alert_below:
+    queries: [placa mae am5 x870, placa mae am5 b650]
+    notes: Slots come from the title or the spec text; boards that don't state them don't match.
+
+  # ---------------- Storage
+  - id: nvme-gen4-2tb
+    category: storage
+    name: NVMe Gen4 2TB
+    match: {specs: {interface: nvme, pcie_gen: 4, capacity_gb: 2000}}
+    condition: any
+    alert_below:
+    queries: [ssd nvme 2tb gen4]
+    notes:
+  - id: nvme-gen4-4tb
+    category: storage
+    name: NVMe Gen4 4TB
+    match: {specs: {interface: nvme, pcie_gen: 4, capacity_gb: 4000}}
+    condition: any
+    alert_below:
+    queries: [ssd nvme 4tb gen4]
+    notes:
+
+  # ---------------- Power supply
+  - id: psu-1000-gold-atx3
+    category: psu
+    name: Fonte 1000W 80 Plus Gold ATX 3.x
+    match: {specs: {watts: 1000, rating: gold, atx3: true}}
+    condition: any
+    alert_below:
+    queries: [fonte 1000w gold atx 3.1]
+    notes:
+
+  # ---------------- UPS
+  - id: ups-1500-pure
+    category: ups
+    name: Nobreak 1500VA senoidal pura
+    match: {specs: {va: 1500, waveform: pure}}
+    condition: any
+    alert_below:
+    queries: [nobreak 1500va senoidal]
+    notes:
+  - id: ups-router
+    category: ups
+    name: Nobreak 600–700VA (roteador)
+    match: {min: {va: 600}, max: {va: 700}}
+    condition: any
+    alert_below:
+    queries: [nobreak 600va]
+    notes:
+
+  # ---------------- Complete computers
+  - id: pc-3090-4090-used
+    category: pc
+    name: PC usado com RTX 3090/4090
+    match: {specs: {gpu_chip: [rtx-3090, rtx-3090-ti, rtx-4090]}}
+    condition: used
+    alert_below:
+    queries: [pc gamer rtx 3090, pc gamer rtx 4090]
+    notes:
+  - id: ws-16c-64g-used
+    category: pc
+    name: Workstation usada 16+ núcleos, 64GB+
+    match: {specs: {machine_class: workstation}, min: {cores: 16, ram_gb: 64}}
+    condition: used
+    alert_below:
+    queries: [workstation xeon, workstation threadripper, dell precision, hp z8]
+    notes: Cores come from the CPU table or "N núcleos" in the title.
+  - id: minipc-64g
+    category: pc
+    name: Mini PC com 64GB+ de memória unificada
+    match: {specs: {machine_class: [mini_pc, ai_desktop]}, min: {ram_gb: 64}}
+    condition: any
+    alert_below:
+    queries: [mini pc ryzen ai max, dgx spark]
+    notes:
+  - id: mac-mini-m4pro
+    category: pc
+    name: Mac mini M4 Pro
+    match: {specs: {machine_class: mac, mac_kind: mini, chip: M4 Pro}}
+    condition: any
+    alert_below:
+    queries: [mac mini m4 pro]
+    notes:
+  - id: mac-studio
+    category: pc
+    name: Mac Studio
+    match: {specs: {machine_class: mac, mac_kind: studio}}
+    condition: any
+    alert_below:
+    queries: [mac studio]
+    notes:
