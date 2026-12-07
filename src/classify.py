@@ -75,10 +75,17 @@ _ACCESSORY_LEAD = re.compile(
     r"processador de alimentos|placa solar|painel)\b")
 
 
+_SITE_ACCESSORY = re.compile(r"\bacessorios?\b|\bperifericos?\b|\bcabos e adaptadores\b")
+_SITE_BUNDLE = re.compile(r"\bkit hardware\b|\bkit upgrade\b")
+_SITE_NOTEBOOK = re.compile(r"\b(?:notebooks?|ultrabooks?|laptops?|tablets?|smartphones?|celulares?)\b")
+
+
 def _flag(t: str, source_category: str | None) -> str | None:
     sc = norm(source_category)
-    if sc and ("acessorio" in sc or "acessorios" in sc):
+    if sc and _SITE_ACCESSORY.search(sc):
         return "accessory:site_category"
+    if sc and _SITE_BUNDLE.search(sc):
+        return "bundle:site_category"     # a CPU title sold as CPU + board
     if _DEFECT.search(t):
         return "defect"
     if _BOX.search(t):
@@ -105,7 +112,8 @@ _LEAD = [
     ("psu", r"fonte\b"),
     ("ups", r"no-?break\b|ups\b"),
     ("pc", r"pc\b|computador|desktop|workstation|estacao de trabalho|mini ?pc|mac ?mini|"
-           r"mac ?studio|cpu gamer|servidor|nvidia dgx|dgx|kit gamer|apple mac"),
+           r"mac ?studio|cpu gamer|servidor|nvidia dgx|dgx|kit gamer|apple mac|"
+           r"notebook|laptop|ultrabook|macbook|chromebook"),   # parse_pc: out of scope
 ]
 _LEAD_RE = [(c, re.compile(r"^(?:novo |nova |usado |usada |seminovo |seminova |"
                            r"oferta |promocao |lacrado |lacrada )?(?:" + p + ")"))
@@ -761,6 +769,10 @@ def classify(raw: RawListing) -> Classification:
     t = norm(raw.title)
     extra = norm(raw.extra_text)[:4000] if raw.extra_text else ""
     cat = category_of(t, raw.category_hint)
+    if cat in ("gpu", "cpu", "pc", "mobo", None) and (
+            _SITE_NOTEBOOK.search(norm(raw.source_category)) or _NOTEBOOK.search(t)):
+        # a search hint never makes a notebook a GPU/CPU ("Razer Blade 16 ... RTX 5090")
+        return Classification("out_of_scope", "pc", reason="notebook")
     flag = _flag(t, raw.source_category)
     if flag == "bundle" and cat == "pc":
         flag = None              # "PC + monitor combo" is still a complete computer

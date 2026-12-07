@@ -26,12 +26,14 @@ sources:
       ram: [hardware/memoria-ram]
       storage: [hardware/ssd-2-5, hardware/disco-rigido-hd]
       psu: [hardware/fontes]
-      ups: [busca/nobreak]
+      ups: [energia/protetor-eletronico/nobreak]
       pc: [computadores/pc]
     notes: >
       2026-12-07: category pages 200 with __NEXT_DATA__ (100 items/page) from
       home IP and from Actions.
       Mini PCs, Mac mini, workstations and DGX Spark sit under computadores/pc.
+      Nobreaks: the search busca/nobreak gave only 60; the category
+      energia/protetor-eletronico/nobreak has ~700 (7 pages, 2026-12-07).
 
   - id: enjoei
     module: enjoei

@@ -196,3 +196,25 @@ def test_condition_from_title():
 
 def test_norm():
     assert norm("Placa de Vídeo, 16 GB (GDDR6)") == "placa de video 16gb gddr6"
+
+
+def test_search_hint_never_makes_a_notebook_a_gpu():
+    # Kabum search results for "rtx 5090" (focus-new, 2026-12-07)
+    nb = "Computadores/Notebooks/Notebook Gamer"
+    for title, sc in (("Asus Rog Zephyrus G16 Ultra 9 386h RTX 5080 OLED 16 SSD 1TB Ram 32gb", nb),
+                      ("Razer Blade 16 Core Ultra 9 386h RTX 5090 OLED 16 SSD 2TB Ram 64gb", nb),
+                      ("Notebook Gamer Acer Nitro V16, Intel Core 7 240H, 16GB RAM, SSD 512GB, RTX 5060", None),
+                      ("Notebook Lenovo IdeaPad Slim 3 AMD Ryzen 5 7535HS, 8GB", None)):
+        c = cls(title, hint="gpu", source_category=sc)
+        assert (c.status, c.reason) == ("out_of_scope", "notebook"), title
+
+
+def test_site_category_accessories_and_kits():
+    c = cls("Hagibis Hub Usbc M2 SSD Mac Mini M4m4 Pro Dock Mc60", hint="pc",
+            source_category="Periféricos/Cabos e Adaptadores/Hubs")
+    assert (c.status, c.reason) == ("flagged", "accessory:site_category")
+    c = cls("Processador AMD Ryzen 9 7900X, 4.7GHz (5.6GHz Max Turbo), Cache 76MB", hint="cpu",
+            source_category="Hardware/Kit Hardware/Kit Upgrade")
+    assert (c.status, c.reason) == ("flagged", "bundle:site_category")
+    c = cls("SSD Kingston A400 480GB SATA para notebook e desktop", hint="storage")
+    assert c.status == "classified" and c.category == "storage"
