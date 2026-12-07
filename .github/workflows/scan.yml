@@ -7,10 +7,12 @@ name: scan
 # Public repo -> Actions minutes are free.
 
 on:
-  schedule:
-    - cron: '17 */3 * * *'         # focus list, used: every 3 h
-    - cron: '47 1,7,13,19 * * *'   # focus list, new: every 6 h
-    - cron: '23 5,17 * * *'        # broad category scan: twice a day
+  # SCHEDULES OFF until the DB growth is measured (see README). To turn on,
+  # uncomment these lines:
+  # schedule:
+  #   - cron: '17 */3 * * *'         # focus list, used: every 3 h
+  #   - cron: '47 1,7,13,19 * * *'   # focus list, new: every 6 h
+  #   - cron: '23 5,17 * * *'        # broad category scan: twice a day
   workflow_dispatch:
     inputs:
       job:
