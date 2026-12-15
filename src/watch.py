@@ -55,12 +55,35 @@ class SpecIndex:
         return {**self.models.get(model_id or "", {}), **ls}
 
 
-def matching_listings(conn: sqlite3.Connection, item: dict, idx: SpecIndex | None = None) -> set[tuple[str, str]]:
-    """(source_id, listing_id) of every classified listing the item covers
-    (any condition)."""
+def tier_of(category: str | None, model_id: str | None, specs: dict, tier_by: dict | None) -> str | None:
+    """A listing's price tier inside an item (rules.yaml ``deals.tier_by``):
+    the values of the category's tier specs, e.g. an SSD's product line or a
+    board's chipset; ``model_id`` names the model itself. None when the
+    category has no tiers; an unknown value is the tier "?"."""
+    keys = (tier_by or {}).get(category or "")
+    if not keys:
+        return None
+    vals = [model_id if k == "model_id" else specs.get(k) for k in keys]
+    return "|".join("?" if v in (None, "") else str(v).lower() for v in vals)
+
+
+def matching_tiers(conn: sqlite3.Connection, item: dict, idx: SpecIndex | None = None,
+                   tier_by: dict | None = None) -> dict[tuple[str, str], str | None]:
+    """{(source_id, listing_id): tier} of every classified listing the item
+    covers (any condition); tier None when the category has no tiers."""
     idx = idx or SpecIndex(conn)
     rows = conn.execute("""SELECT source_id, listing_id, category, model_id, specs, condition
                            FROM listings WHERE status = 'classified' AND category = ?""",
                         (item.get("category"),))
-    return {(r["source_id"], r["listing_id"]) for r in rows
-            if matches(item, r["category"], r["model_id"], idx.specs(r["model_id"], r["specs"]))}
+    out = {}
+    for r in rows:
+        specs = idx.specs(r["model_id"], r["specs"])
+        if matches(item, r["category"], r["model_id"], specs):
+            out[(r["source_id"], r["listing_id"])] = tier_of(r["category"], r["model_id"], specs, tier_by)
+    return out
+
+
+def matching_listings(conn: sqlite3.Connection, item: dict, idx: SpecIndex | None = None) -> set[tuple[str, str]]:
+    """(source_id, listing_id) of every classified listing the item covers
+    (any condition)."""
+    return set(matching_tiers(conn, item, idx))

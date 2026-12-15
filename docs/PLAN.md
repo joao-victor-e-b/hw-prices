@@ -46,6 +46,8 @@ Short scheduled jobs replace the loop. All jobs that write share one concurrency
 
 Focus queries (targeted searches per watchlist item): used every 3 h, new every 6 h · broad category scans 2×/day · references daily · dashboard rebuild daily · weekly report Monday 12:00 UTC (09:00 BRT).
 
+Update 2026-12-15: GitHub's cron proved best-effort (30 of ~108 scheduled scans in the first week, hours late), so jayserver now starts each slot with `workflow_dispatch` and the crons stay as a fallback; `src/slots.py` runs each slot once. See README → Cadence.
+
 ## 5. Deal rule (all thresholds in `rules.yaml`)
 
 Price compared = the cash/Pix price (shipping shown beside it, not added). Per focus item and condition:

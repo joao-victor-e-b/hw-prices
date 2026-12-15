@@ -11,8 +11,10 @@
     python -m src.run --stats             # classification summary + unclassified samples
 
 Options: --sources a,b  --categories gpu,cpu  --dry-run (no pings, no alert
-records, no git)  --git-sync (pull before, commit + push after)  --jitter S
-(random sleep up to S seconds first)  --max-minutes M  --role cloud|pc.
+records, no git)  --git-sync (pull before, commit + push after)  --slot
+2026-12-15T17:23Z (the cron slot a scan or report serves: skipped if it already
+ran; src/slots.py)  --jitter S (random sleep up to S seconds before a scan)
+--max-minutes M  --role cloud|pc.
 
 Only sources whose ``runs_on`` matches the role run (--sources overrides).
 """
@@ -20,20 +22,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import time
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 
-from . import config, deals as deals_mod, gitsync, notify, report, store
+from . import config, deals as deals_mod, gitsync, notify, report, slots, store
 from .classify import classify
 from .http import Blocked
 from .models import RawListing
 from .sources import load_source
 from .sources.base import Source
 
-JOBS = ("broad", "focus-used", "focus-new")
+JOBS = slots.SCAN_JOBS
 _FROM_SPEC_TEXT = ("dimm_slots",)
+LATE_MIN = 30            # a report this many minutes after its slot says it is late
+MISSING_AFTER_MIN = 60   # no report this long after the Monday slot: scans ping about it
+_BRT = timezone(timedelta(hours=-3))
 
 
 def _sources(role: str, only: list[str] | None) -> list[Source]:
@@ -94,7 +101,8 @@ def process(conn, raws: list[RawListing], ts: str, seen_keys: set, keepalive: fl
 
 
 def scan(job: str, role: str, only: list[str] | None = None, cats: list[str] | None = None,
-         dry_run: bool = False, max_minutes: float = 60, conn=None, sources=None) -> dict:
+         dry_run: bool = False, max_minutes: float = 60, conn=None, sources=None,
+         slot: str | None = None) -> dict:
     ts = store.now_iso()
     deadline = time.monotonic() + max_minutes * 60
     own = conn is None
@@ -134,7 +142,7 @@ def scan(job: str, role: str, only: list[str] | None = None, cats: list[str] | N
                              classified=counts["classified"], ambiguous=counts["ambiguous"],
                              unclassified=counts["unclassified"], flagged=counts["flagged"],
                              out_of_scope=counts["out_of_scope"], requests=src.requests,
-                             seconds=secs, detail=detail)
+                             seconds=secs, detail=detail, slot=slot)
         conn.commit()
         summary[src.id] = {"status": status, **counts, "requests": src.requests, "seconds": secs}
         print(f"[{src.id}] {job}: {status} found={counts['found']} classified={counts['classified']} "
@@ -156,25 +164,105 @@ def scan(job: str, role: str, only: list[str] | None = None, cats: list[str] | N
     for item, raw, st in suspects:
         print(f"[suspect] {item['name']}: R$ {raw.price_cash} vs median {st.median} {raw.url}")
     conn.commit()
+    if not dry_run:
+        summary["_report_watch"] = report_watchdog(conn, store.parse_ts(ts))
     if own:
         conn.close()
     summary["_deals"] = {"found": len(found), "sent": sent, "suspects": len(suspects)}
     return summary
 
 
-def run_report(dry_run: bool) -> int:
+def _brt(t: datetime) -> str:
+    return t.astimezone(_BRT).strftime("%d/%m %H:%M")
+
+
+def _actions_url(workflow: str) -> str | None:
+    server, repo = os.environ.get("GITHUB_SERVER_URL"), os.environ.get("GITHUB_REPOSITORY")
+    return f"{server}/{repo}/actions/workflows/{workflow}" if server and repo else None
+
+
+def late_note(slot: str | None, now: datetime) -> str | None:
+    """The report's first line when it goes out well after its slot."""
+    if not slot:
+        return None
+    due = slots.parse(slot)
+    late = (now - due).total_seconds() / 60
+    if late < LATE_MIN:
+        return None
+    return (f"⚠️ Relatório atrasado: era para {_brt(due)} (BRT), saiu {_brt(now)} "
+            f"({late / 60:.0f} h depois).")
+
+
+def report_status(res: dict) -> str:
+    if res["messages"] and res["whatsapp"] == res["messages"]:
+        return "sent"
+    return "fallback" if res["delivered"] else "failed"
+
+
+def run_report(dry_run: bool, slot: str | None = None, git_sync: bool = False,
+               now: datetime | None = None) -> int:
+    """Build and send the weekly report. With a slot: skipped (exit 0) when
+    that slot's report already went out. Each real send is logged in
+    report_log (and committed with ``git_sync``). Exit 1 unless WhatsApp took
+    every message: a red run (GitHub emails) on top of the ntfy fallback."""
+    now = now or datetime.now(timezone.utc)
     conn = store.connect(config.DB_PATH)
     store.init_db(conn)
-    blocks = report.build(conn, config.watchlist(), store.now_iso())
-    conn.close()
+    if slot and not dry_run and slots.slot_done(conn, "report", slot):
+        conn.close()
+        print(f"[report] slot {slot} already sent: skipped")
+        return 0
+    blocks = report.build(conn, config.watchlist(), store.now_iso(now))
+    note = late_note(slot, now)
+    if note:
+        blocks.insert(0, note)
     max_chars = int((config.rules().get("report") or {}).get("max_chars", 900))
     for i, m in enumerate(notify.pack(blocks, max_chars), 1):
         print(f"----- mensagem {i}\n{m}")
     if dry_run:
+        conn.close()
         return 0
     res = notify.send_report(blocks, max_chars)
-    print(f"[report] {res}")
-    return 0 if res["delivered"] else 1
+    status = report_status(res)
+    late = round((now - slots.parse(slot)).total_seconds() / 60) if slot else None
+    store.insert_report_log(conn, ts=store.now_iso(now), slot=slot, status=status,
+                            messages=res["messages"], whatsapp=res["whatsapp"],
+                            ntfy=res["ntfy_fallback"], late_min=late,
+                            detail=res.get("whatsapp_error"))
+    conn.commit()
+    conn.close()
+    print(f"[report] {status}: {res}")
+    if git_sync:
+        gitsync.sync_db()
+    if status != "sent":
+        print(f"::warning::report not delivered on WhatsApp ({status}): "
+              f"{res.get('whatsapp_error') or 'no message got through'}")
+    return 0 if status == "sent" else 1
+
+
+def report_watchdog(conn, now: datetime) -> str:
+    """From any real scan: when the latest Monday report slot is over an hour
+    old and no report went out for it, ping once (ntfy, then WhatsApp) and
+    log it as missing, so a report that never ran is seen too."""
+    slot = slots.last_slot("report", now)
+    if now - slots.parse(slot) < timedelta(minutes=MISSING_AFTER_MIN):
+        return "not due"
+    seen = conn.execute("SELECT status FROM report_log WHERE slot = ?", (slot,)).fetchall()
+    if any(r["status"] in slots.DELIVERED + ("missing",) for r in seen):
+        return "ok"
+    failed = any(r["status"] == "failed" for r in seen)
+    msg = (f"⚠️ hw-prices: o relatório semanal de {_brt(slots.parse(slot))} (BRT) "
+           + ("falhou nos dois canais." if failed else "não rodou.")
+           + " Veja as execuções de report.yml no GitHub Actions.")
+    ok = notify.send_ntfy(msg, title="Relatório semanal não chegou", click=_actions_url("report.yml"),
+                          tags=["warning"], priority=4)
+    ok = bool(notify.send_whatsapp(msg)) or ok
+    if ok:
+        store.insert_report_log(conn, ts=store.now_iso(now), slot=slot, status="missing",
+                                detail="failed" if failed else "no run")
+        conn.commit()
+    print(f"[report-watch] report for {slot} missing; ping {'sent' if ok else 'NOT sent'}")
+    return "pinged" if ok else "ping failed"
 
 
 def probe(only: list[str] | None) -> int:
@@ -253,8 +341,18 @@ def test_alert() -> int:
     msg = "✅ hw-prices: teste de notificação (R$ 1.234,56)."
     wa = notify.send_whatsapp(msg)
     nt = notify.send_ntfy(msg, title="hw-prices teste")
-    print(f"[test] whatsapp={wa} ntfy={nt} channels={notify.channels()}")
+    print(f"[test] whatsapp={bool(wa)}{'' if wa else f' ({wa.reason})'} ntfy={nt} "
+          f"channels={notify.channels()}")
     return 0 if (wa or nt) else 1
+
+
+def _slot_done(job: str, slot: str) -> bool:
+    conn = store.connect(config.DB_PATH)
+    try:
+        store.init_db(conn)
+        return slots.slot_done(conn, job, slot)
+    finally:
+        conn.close()
 
 
 def main(argv=None) -> int:
@@ -270,6 +368,7 @@ def main(argv=None) -> int:
     ap.add_argument("--categories", default="")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--git-sync", action="store_true")
+    ap.add_argument("--slot", default="")
     ap.add_argument("--jitter", type=float, default=0)
     ap.add_argument("--max-minutes", type=float, default=60)
     ap.add_argument("--role", default=None)
@@ -278,10 +377,9 @@ def main(argv=None) -> int:
     only = [s for s in a.sources.split(",") if s] or None
     cats = [c for c in a.categories.split(",") if c] or None
     role = config.role(a.role)
-    if a.jitter > 0:
-        pause = random.uniform(0, a.jitter)
-        print(f"[jitter] sleeping {pause:.0f}s")
-        time.sleep(pause)
+    slot = a.slot.strip() or None
+    if slot:
+        slots.parse(slot)          # fail fast on a malformed slot
 
     if a.init_db:
         conn = store.connect(config.DB_PATH)
@@ -298,13 +396,21 @@ def main(argv=None) -> int:
     if a.report:
         if a.git_sync:
             gitsync.pull_latest()
-        return run_report(a.dry_run)
+        return run_report(a.dry_run, slot, git_sync=a.git_sync and not a.dry_run)
     if a.reclassify:
         reclassify()
     if a.scan:
         if a.git_sync and not a.dry_run:
             gitsync.pull_latest()
-        res = scan(a.scan, role, only, cats, a.dry_run, a.max_minutes)
+        if slot and not a.dry_run and _slot_done(a.scan, slot):
+            print(f"[slot] {a.scan} {slot} already ran: skipped")
+            return 0
+        if a.jitter > 0:           # after the check: a run that only skips doesn't wait
+            pause = random.uniform(0, a.jitter)
+            print(f"[jitter] sleeping {pause:.0f}s")
+            time.sleep(pause)
+        res = scan(a.scan, role, only, cats, a.dry_run, a.max_minutes,
+                   slot=None if a.dry_run else slot)
         if a.git_sync and not a.dry_run:
             gitsync.sync_db()
         bad = [k for k, v in res.items() if not k.startswith("_") and v["status"] != "ok"]

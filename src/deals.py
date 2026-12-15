@@ -9,6 +9,12 @@ over the ``window_days`` before this run:
   price seen in the window;
 - a price under ``suspect_below`` x the median is suspect (scam, accessory,
   wrong model): reported weekly, never notified;
+- price tiers (``tier_by``, e.g. an SSD's product line, a board's chipset):
+  in those categories both checks compare a listing with its own tier, since
+  one item spans R$ 1.000 QLC drives and R$ 3.000 flagships, or A620 and X870E
+  boards. The median rule needs ``tier_min_listings`` in the tier; the suspect
+  check uses the tier's median when it has 3+ listings, else the item's 25th
+  percentile (a cheap tier is low, not suspect);
 - one ping per listing; another only after a further ``renotify_drop``.
 Prices compared are the cash/Pix price; out-of-stock listings never count.
 """
@@ -17,11 +23,12 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
-from statistics import median
+from dataclasses import replace
+from statistics import median, quantiles
 
 from . import config, store
 from .models import Classification, RawListing
-from .watch import SpecIndex, cond_group, condition_ok, matches, matching_listings
+from .watch import SpecIndex, cond_group, condition_ok, matches, matching_tiers, tier_of
 
 
 @dataclass
@@ -30,6 +37,8 @@ class WindowStats:
     median: float | None
     low: float | None
     first_ts: str | None
+    p25: float | None = None
+    tier: str | None = None     # the price tier these stats cover (None: the whole item)
 
     def history_days(self, now: str) -> float:
         if not self.first_ts:
@@ -44,6 +53,24 @@ class Deal:
     rule: str                  # alert_below | median
     price: float
     stats: WindowStats
+
+
+def price_stats(prices: list[float], first_ts: str | None = None, tier: str | None = None) -> WindowStats:
+    if not prices:
+        return WindowStats(0, None, None, None, None, tier)
+    p25 = quantiles(prices, n=4, method="inclusive")[0] if len(prices) > 1 else prices[0]
+    return WindowStats(len(prices), float(median(prices)), min(prices), first_ts, float(p25), tier)
+
+
+def suspect_base(item: WindowStats, tier: WindowStats | None, need: int) -> tuple[float, str] | None:
+    """(price, label) the suspect check compares with: the tier's median when
+    the tier has 3+ listings; otherwise the item's median (untiered category)
+    or its 25th percentile (tiered). None: too few listings to judge."""
+    if tier is not None and tier.n_listings >= 3 and tier.median:
+        return tier.median, (f"mediana de {tier.tier}" if tier.tier != "?" else "mediana do grupo sem marca")
+    if not item.median or item.n_listings < need:
+        return None
+    return (item.p25, "1º quartil do item") if tier is not None else (item.median, "mediana")
 
 
 def window_lows(conn: sqlite3.Connection, group: str, since: str, until: str
@@ -63,19 +90,18 @@ def window_lows(conn: sqlite3.Connection, group: str, since: str, until: str
 
 
 def window_stats(conn: sqlite3.Connection, keys: set[tuple[str, str]], group: str,
-                 since: str, until: str, lows: dict | None = None) -> WindowStats:
+                 since: str, until: str, lows: dict | None = None, tier: str | None = None) -> WindowStats:
     """Stats over observations in [since, until) of the given listings in
     condition group ``group`` (in stock only). ``lows``: a precomputed
     ``window_lows`` for the same group and window."""
     if not keys:
-        return WindowStats(0, None, None, None)
+        return price_stats([], tier=tier)
     if lows is None:
         lows = window_lows(conn, group, since, until)
     rows = [lows[k] for k in keys if k in lows]
     if not rows:
-        return WindowStats(0, None, None, None)
-    prices = [r[0] for r in rows]
-    return WindowStats(len(rows), float(median(prices)), min(prices), min(r[1] for r in rows))
+        return price_stats([], tier=tier)
+    return price_stats([r[0] for r in rows], min(r[1] for r in rows), tier)
 
 
 def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classification]],
@@ -84,10 +110,12 @@ def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classificati
     """(deals to notify, suspects) among this run's listings."""
     r = rules or config.rules().get("deals") or {}
     window = timedelta(days=float(r.get("window_days", 30)))
+    tier_by = r.get("tier_by") or {}
+    need_suspect = max(3, int(r.get("min_listings", 10)) // 2)
     since = store.now_iso(store.parse_ts(now) - window)
     idx = SpecIndex(conn)
-    keys_cache: dict[str, set] = {}
-    stats_cache: dict[tuple[str, str], WindowStats] = {}
+    keys_cache: dict[str, dict] = {}
+    stats_cache: dict[tuple, WindowStats] = {}
     lows_cache: dict[str, dict] = {}
     deals: list[Deal] = []
     suspects = []
@@ -105,24 +133,32 @@ def evaluate(conn: sqlite3.Connection, seen: list[tuple[RawListing, Classificati
             done.add(key)
             group = cond_group(raw.condition)
             if item["id"] not in keys_cache:
-                keys_cache[item["id"]] = matching_listings(conn, item, idx)
-            sk = (item["id"], group)
-            if sk not in stats_cache:
-                if group not in lows_cache:
-                    lows_cache[group] = window_lows(conn, group, since, now)
-                stats_cache[sk] = window_stats(conn, keys_cache[item["id"]], group, since, now,
-                                               lows_cache[group])
-            st = stats_cache[sk]
+                keys_cache[item["id"]] = matching_tiers(conn, item, idx, tier_by)
+            tiers = keys_cache[item["id"]]
+            tier = tier_of(c.category, c.model_id, specs, tier_by)
+            if group not in lows_cache:
+                lows_cache[group] = window_lows(conn, group, since, now)
+
+            def stats(t):                # t None: the whole item; else one of its tiers
+                sk = (item["id"], group, t)
+                if sk not in stats_cache:
+                    ks = set(tiers) if t is None else {k for k, v in tiers.items() if v == t}
+                    stats_cache[sk] = window_stats(conn, ks, group, since, now, lows_cache[group], t)
+                return stats_cache[sk]
+            item_st = stats(None)
+            tier_st = stats(tier) if tier is not None else None
+            st = tier_st if tier_st is not None else item_st
             price = float(raw.price_cash)
-            if st.median and st.n_listings >= max(3, int(r.get("min_listings", 10)) // 2) \
-                    and price < float(r.get("suspect_below", 0.40)) * st.median:
-                suspects.append((item, raw, st))
+            base = suspect_base(item_st, tier_st, need_suspect)
+            if base and price < float(r.get("suspect_below", 0.40)) * base[0]:
+                suspects.append((item, raw, replace(st, median=base[0])))
                 continue
+            min_n = int(r.get("tier_min_listings", 5)) if tier_st is not None else int(r.get("min_listings", 10))
             rule = None
             below = item.get("alert_below")
             if below not in (None, "") and price <= float(below):
                 rule = "alert_below"
-            elif (st.median and st.n_listings >= int(r.get("min_listings", 10))
+            elif (st.median and st.n_listings >= min_n
                   and st.history_days(now) >= float(r.get("min_history_days", 14))
                   and price <= (1 - float(r.get("below_median", 0.15))) * st.median
                   and (not r.get("require_new_low", True) or price < (st.low or 0))):

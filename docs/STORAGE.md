@@ -27,7 +27,7 @@ rising, so the yearly growth would pass 1 GB.
 ## Month files (current layout)
 
 - `data/hw.db`: catalog, listings, `latest_obs` (each listing's newest
-  observation), run_log, alerts_sent. Its size follows the number of
+  observation), run_log, report_log, alerts_sent. Its size follows the number of
   listings, not the length of the history.
 - `data/obs/YYYY-MM.db`: `observations` for one UTC month. An append-only
   table with no primary key and no index, so a run only appends pages.

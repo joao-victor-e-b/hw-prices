@@ -9,6 +9,14 @@ deals:
   require_new_low: true       # ... and only if below every price seen in the window
   suspect_below: 0.40         # under 40 % of the median: suspect (report only, no ping)
   renotify_drop: 0.05         # the same listing pings again only after a further 5 % drop
+  # Price tiers inside an item: a listing is compared with its own tier (an
+  # SSD's product line, a board's chipset), not with the whole item, which
+  # mixes R$ 1.000 QLC drives with R$ 3.000 flagships and A620 with X870E.
+  # Specs by category; "model_id" would mean the catalog model.
+  tier_by:
+    storage: [line]
+    mobo: [chipset]
+  tier_min_listings: 5        # the median rule needs this many listings in the tier
   # Prices compared: the cash/Pix price. Shipping is shown, never added.
 
 cadence:

@@ -1,10 +1,15 @@
 name: report
 
 # Weekly WhatsApp report, Mondays 09:00 BRT (12:00 UTC), read from the DB the
-# scan jobs commit. Read-only. Fails (red run + GitHub email) when no message
-# got through on either channel.
+# scan jobs commit. jayserver dispatches it at the slot (dry=false, slot set;
+# ops/jayserver/); GitHub's cron below is the fallback, skipped when the slot's
+# report already went out (src/slots.py). Each send is logged in report_log
+# and committed. Red run (GitHub email) unless WhatsApp took every message; the
+# messages it didn't take go to ntfy, titled with why. Scans ping on ntfy when
+# no report went out an hour after the slot.
 
 on:
+  # Keep in step with src/slots.py CRONS and ops/jayserver/crontab.txt.
   schedule:
     - cron: '0 12 * * 1'
   workflow_dispatch:
@@ -13,34 +18,71 @@ on:
         description: "print the report only, send nothing"
         type: boolean
         default: true
+      slot:
+        description: "report slot, e.g. 2026-12-21T12:00Z (set by jayserver; empty = a manual run, always runs)"
+        type: string
+        default: ""
 
 permissions:
-  contents: read
-
-concurrency:
-  group: hw-report
-  cancel-in-progress: false
+  contents: write
 
 jobs:
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      slot: ${{ steps.pick.outputs.slot }}
+      run: ${{ steps.pick.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Pick the slot
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          SLOT_IN: ${{ inputs.slot }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry }}
+        run: python3 -m src.slots --event "$EVENT" --schedule "$SCHEDULE" --job report --slot "$SLOT_IN" --dry "$DRY" >> "$GITHUB_OUTPUT"
+
   report:
+    needs: slot
+    if: needs.slot.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Not hw-db: a scan queued behind it must not cancel a pending report.
+    # Both push data/; gitsync merges rows when they race.
+    concurrency:
+      group: hw-report
+      cancel-in-progress: false
     env:
+      PYTHONUNBUFFERED: "1"
       CALLMEBOT_PHONE:  ${{ secrets.CALLMEBOT_PHONE }}
       CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
       NTFY_TOPIC:       ${{ secrets.NTFY_TOPIC }}
+      SLOT:             ${{ needs.slot.outputs.slot }}
+      DRY:              ${{ github.event_name == 'workflow_dispatch' && inputs.dry }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
       - name: Install deps
         run: pip install -r requirements.txt
+      - name: Git identity for the report log
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
       - name: Report
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry }}" = "true" ]; then
-            python -m src.run --report --dry-run
-          else
-            python -m src.run --report
-          fi
+          args=(--report --git-sync)
+          if [ "$DRY" = "true" ]; then args+=(--dry-run); fi
+          if [ -n "$SLOT" ]; then args+=(--slot "$SLOT"); fi
+          exec python -m src.run "${args[@]}"

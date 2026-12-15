@@ -242,11 +242,11 @@ items:
   - id: minipc-64g
     category: pc
     name: Mini PC com 64GB+ de memória unificada
-    match: {specs: {machine_class: [mini_pc, ai_desktop]}, min: {ram_gb: 64}}
+    match: {specs: {machine_class: [mini_pc, ai_desktop], unified_memory: true}, min: {ram_gb: 64}}
     condition: any
     alert_below:
     queries: [mini pc ryzen ai max, dgx spark]
-    notes:
+    notes: Unified memory = Ryzen AI Max (Strix Halo), DGX Spark/GB10, or "memória unificada" in the title; a 3500U with 64GB DDR4 doesn't count.
   - id: mac-mini-m4pro
     category: pc
     name: Mac mini M4 Pro

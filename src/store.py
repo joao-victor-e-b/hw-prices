@@ -7,7 +7,9 @@
   seller, city/state, first and last seen;
 - ``latest_obs``: each listing's latest observation (what a new one is
   compared with);
-- ``run_log``: one row per source per job run (ok | blocked | error, counts);
+- ``run_log``: one row per source per job run (ok | blocked | error, counts,
+  and the cron slot the run served: src/slots.py);
+- ``report_log``: one row per weekly report sent (or found missing);
 - ``alerts_sent``: the deal pings sent (dedup state).
 
 ``data/obs/YYYY-MM.db``, the price history, one file per UTC month:
@@ -102,6 +104,18 @@ CREATE TABLE IF NOT EXISTS run_log (
   PRIMARY KEY (ts, job, source_id)
 );
 
+CREATE TABLE IF NOT EXISTS report_log (
+  ts         TIMESTAMP NOT NULL,       -- when it was sent (or found missing)
+  slot       TEXT,                     -- the Monday 12:00 UTC slot it served
+  status     TEXT NOT NULL,            -- sent (WhatsApp) | fallback (ntfy) | failed | missing
+  messages   INTEGER,
+  whatsapp   INTEGER,                  -- messages WhatsApp took
+  ntfy       INTEGER,                  -- messages sent to ntfy instead
+  late_min   INTEGER,                  -- minutes after the slot
+  detail     TEXT,
+  PRIMARY KEY (ts, status)
+);
+
 CREATE TABLE IF NOT EXISTS alerts_sent (
   ts          TIMESTAMP NOT NULL,
   watch_id    TEXT NOT NULL,
@@ -113,7 +127,9 @@ CREATE TABLE IF NOT EXISTS alerts_sent (
 );
 """
 
-_ADDED_COLUMNS: dict[str, dict[str, str]] = {}
+_ADDED_COLUMNS: dict[str, dict[str, str]] = {
+    "run_log": {"slot": "TEXT"},       # 2026-12-15: the cron slot a run served
+}
 
 _OBS_FIELDS = ("price_cash", "price_card", "installments_n", "installment_value",
                "shipping", "in_stock")
@@ -338,9 +354,16 @@ def insert_observation(conn: sqlite3.Connection, raw: RawListing, ts: str,
 
 def insert_run_log(conn: sqlite3.Connection, **row) -> None:
     cols = ("ts", "job", "source_id", "host", "status", "found", "stored", "classified",
-            "ambiguous", "unclassified", "flagged", "out_of_scope", "requests", "seconds", "detail")
+            "ambiguous", "unclassified", "flagged", "out_of_scope", "requests", "seconds", "detail",
+            "slot")
     conn.execute(f"INSERT OR REPLACE INTO run_log ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                  tuple(row.get(c) for c in cols))
+
+
+def insert_report_log(conn: sqlite3.Connection, **row) -> None:
+    cols = ("ts", "slot", "status", "messages", "whatsapp", "ntfy", "late_min", "detail")
+    conn.execute(f"INSERT OR REPLACE INTO report_log ({', '.join(cols)}) "
+                 f"VALUES ({', '.join('?' * len(cols))})", tuple(row.get(c) for c in cols))
 
 
 def record_alert(conn: sqlite3.Connection, ts: str, watch_id: str, source_id: str,
@@ -360,6 +383,7 @@ def last_alert_price(conn: sqlite3.Connection, watch_id: str, source_id: str,
 # ------------------------------------------------------------------ merge
 
 _APPEND_ONLY = {"run_log": ("ts", "job", "source_id"),
+                "report_log": ("ts", "status"),
                 "alerts_sent": ("watch_id", "source_id", "listing_id", "ts")}
 
 
@@ -369,6 +393,12 @@ def _tables(path: Path) -> set[str]:
         return {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     finally:
         c.close()
+
+
+def _common_cols(conn: sqlite3.Connection, table: str) -> str:
+    """The columns ``main.table`` and ``src.table`` share, comma-joined."""
+    src = {r[1] for r in conn.execute(f"PRAGMA src.table_info({table})")}
+    return ", ".join(r[1] for r in conn.execute(f"PRAGMA main.table_info({table})") if r[1] in src)
 
 
 def merge_obs_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
@@ -414,10 +444,15 @@ def merge_db_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
                             WHERE excluded.ts > latest_obs.ts""")
         counts["latest_obs"] = dst.total_changes - before
         for table in _APPEND_ONLY:
+            if table not in src_tables:
+                continue
+            cols = _common_cols(dst, table)   # by name: a file from older code lacks new columns
             before = dst.total_changes
-            dst.execute(f"INSERT OR IGNORE INTO main.{table} SELECT * FROM src.{table}")
+            dst.execute(f"INSERT OR IGNORE INTO main.{table} ({cols}) SELECT {cols} FROM src.{table}")
             counts[table] = dst.total_changes - before
         for table, key in (("listings", ("source_id", "listing_id")), ("catalog", ("model_id",))):
+            if table not in src_tables:
+                continue
             cols = [r[1] for r in dst.execute(f"PRAGMA main.table_info({table})")]
             on = " AND ".join(f"m.{k} = s.{k}" for k in key)
             before = dst.total_changes
@@ -426,7 +461,8 @@ def merge_db_rows(src_path: Path, dst_path: Path) -> dict[str, int]:
             sets = ", ".join(f"{c} = s.{c}" for c in cols if c not in key and c != "first_seen")
             dst.execute(f"""UPDATE main.{table} AS m SET {sets}
                             FROM src.{table} AS s WHERE {on} AND s.last_seen > m.last_seen""")
-            dst.execute(f"INSERT OR IGNORE INTO main.{table} SELECT * FROM src.{table}")
+            dst.execute(f"INSERT OR IGNORE INTO main.{table} ({_common_cols(dst, table)}) "
+                        f"SELECT {_common_cols(dst, table)} FROM src.{table}")
             counts[table] = dst.total_changes - before
         dst.commit()
         dst.execute("DETACH DATABASE src")

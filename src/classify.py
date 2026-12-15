@@ -5,9 +5,11 @@ stored listing can be reclassified after the rules change
 (``python -m src.run --reclassify``). Steps:
 
 1. normalise the title (lowercase, no accents, punctuation to spaces);
-2. flag what only *mentions* a model (backplates, water blocks, cables, empty
-   boxes, "defeito", "para peças", bundles): status ``flagged`` with the reason,
-   and the model it mentions kept in ``listing_specs['mentions']``;
+2. flag what only *mentions* a model or isn't one whole unit (backplates,
+   water blocks, cables, empty boxes, circuit boards of a UPS, "defeito", "para
+   peças", "sem testar", lots of several units, kits of CPU + board + memory,
+   barebones, UPSes without battery): status ``flagged`` with the reason, and
+   the model it mentions kept in ``listing_specs['mentions']``;
 3. decide the category: the noun the title leads with, else the category the
    scan asked for, else keywords;
 4. run that category's parser. GPUs and CPUs are named models with spec
@@ -55,7 +57,8 @@ def slug(text: str) -> str:
 _DEFECT = re.compile(
     r"\bdefeito|defeituos|para (?:retirada de )?pecas|retirada de pecas|\bnao liga\b|"
     r"\bsucata\b|queimad|nao funciona|sem funcionar|nao da video|\bsem video\b|"
-    r"para conserto|no estado\b|\bavariad|\bartefat")
+    r"para conserto|no estado\b|\bavariad|\bartefat|\bp pecas\b|\bsem testar\b|\bnao testad|"
+    r"\b(?:para|p) reparo\b")
 _BOX = re.compile(r"caixa vazia|\b(?:somente|so|apenas) (?:a )?(?:caixa|embalagem)\b|"
                   r"\bsem a placa\b|\bsomente a caixa\b")
 _BUNDLE = re.compile(r"\bkit upgrade\b|\bcombo\b|\+ ?placa[\s-]*mae|placa[\s-]*mae ?\+|"
@@ -72,7 +75,13 @@ _ACCESSORY_LEAD = re.compile(
     r"manual|chave|licenca|parafuso|pad|led|fita|tela|monitor|teclado|mouse|headset|fone|"
     r"cadeira|mesa|filtro de linha|estabilizador|protetor|regua|carregador|pendrive|"
     r"cartao|módulo|modulo isolador|transformador|inversor|kit de ferramentas|"
-    r"processador de alimentos|placa solar|painel)\b")
+    r"processador de alimentos|placa solar|painel|"
+    r"placa (?:de |do |da |para |p )?(?:no-?break|ups|fonte|potencia|inversor|logica|principal|"
+    r"eletronica|circuito|controle))\b")
+# Several units in one listing ("kit com 5 processadores", "lote", "3 unid").
+# RAM is left out: "2 unidades de 8GB" is a memory kit.
+_LOT = re.compile(r"\blote\b|\bkit\s*(?:com\s*|de\s*)?\d+\s*(?:processadores|placas|ssds|hds|hdds|fontes|"
+                  r"no-?breaks|gpus|unidades)\b|(?<![\w.])(?:[2-9]|\d{2})\s*(?:unid|unids|unidades)\b")
 
 
 _SITE_ACCESSORY = re.compile(r"\bacessorios?\b|\bperifericos?\b|\bcabos e adaptadores\b")
@@ -101,13 +110,68 @@ def _flag(t: str, source_category: str | None) -> str | None:
     return None
 
 
+# Parts of a computer named together with a kit word: "kit xeon e5 2680 v4 +
+# placa x99 + 16gb ddr4" is a bundle, not the CPU it starts with.
+_JOIN = re.compile(r"\bkit\b|\bcombo\b|\+|\bcom\b|\bmais\b")
+_C_MOBO = re.compile(r"placa[\s-]*mae|\bpl\.? ?mae\b|\bmotherboard\b")
+_C_RAM = re.compile(r"(?<![\w.])\d{1,3}gb\s*(?:de\s*)?(?:ram|memoria|mem|ddr[345])\b|"
+                    r"\b(?:memoria|mem|ddr[345])\s*(?:ram\s*)?(?:de\s*)?\d{1,3}gb\b")
+_C_DISK = re.compile(r"\b(?:ssd|nvme|hd|hdd)\s*(?:de\s*)?\d+(?:\.\d+)?(?:gb|tb)\b|"
+                     r"(?<![\w.])\d+(?:\.\d+)?(?:gb|tb)\s*(?:de\s*)?(?:ssd|nvme|hd|hdd)\b")
+
+
+def parts_named(t: str) -> set[str]:
+    """Which kinds of computer parts a title names (cpu, mobo, ram, disk, gpu)."""
+    out = set()
+    cpu = find_cpu(t)
+    if cpu and not cpu["id"].endswith("000"):     # "ryzen 7000" names a family a board supports
+        out.add("cpu")
+    if _C_MOBO.search(t) or _CHIP_RE.search(t):
+        out.add("mobo")
+    if _C_RAM.search(t):
+        out.add("ram")
+    if _C_DISK.search(t):
+        out.add("disk")
+    if find_gpus(t, prefix_optional=False):
+        out.add("gpu")
+    return out
+
+
+_INCOMPLETE = {
+    "pc": re.compile(r"\bbarebone\b|\bs(?:em)? (?:memoria|ram)\b|\bsem (?:ssd|armazenamento)\b"),
+    "ups": re.compile(r"\bs(?:em)? baterias?\b"),
+}
+
+
+# "4gb ddr3" on a GPU is its VRAM; "ddr4 64gb" on a board, the most it takes.
+_NOT_A_PART = {"gpu": {"ram"}, "mobo": {"ram"}}
+_COMPAT = re.compile(r"\bpara (?:processador(?:es)?|amd|intel|ryzen|core|xeon)\b|\bcompativel\b|\bcompatibilidade\b|\bsuporta\b|\bsuporte (?:a|para)\b")
+
+
+def flag_whole_unit(t: str, cat: str | None) -> str | None:
+    """Flags that depend on the category: lots, part bundles, incomplete units."""
+    if cat != "ram":
+        m = _LOT.search(t)
+        if m:
+            return "lot"
+    if cat not in ("pc", None) and _JOIN.search(t):
+        own = _COMPAT.split(t)[0]           # what follows "compatível com" is a list, not the kit
+        if len(parts_named(own) - _NOT_A_PART.get(cat, set())) >= 2:
+            return "bundle:parts"
+    rx = _INCOMPLETE.get(cat or "")
+    m = rx.search(t) if rx else None
+    if m:
+        return f"incomplete:{m.group(0).strip()}"
+    return None
+
+
 # ---------------------------------------------------------------- category
 
 _LEAD = [
     ("mobo", r"placa[\s-]*mae|motherboard|mainboard"),
     ("gpu", r"placa (?:de )?video|gpu\b|vga\b"),
     ("cpu", r"processador\b|cpu (?:amd|intel)\b"),
-    ("ram", r"(?:kit )?memoria|(?:kit )?pente"),
+    ("ram", r"(?:kit )?memoria|(?:kit )?pente|kit\s+(?:com\s+)?\d+\s*x?\s*(?:memorias?|pentes?)\b"),
     ("storage", r"ssd\b|hd\b|hdd\b|disco|nvme\b|m\.2\b"),
     ("psu", r"fonte\b"),
     ("ups", r"no-?break\b|ups\b"),
@@ -451,6 +515,75 @@ def _cap_label(gb: int) -> str:
         f"{gb / 1000:g}tb" if gb >= 1000 else f"{gb}gb")
 
 
+# Product line of an SSD ("kingston-nv3", "samsung-990-pro"), else its brand:
+# the price tier the deal rule compares within (one capacity spans R$ 1.000
+# QLC drives and R$ 3.000 flagships). First match wins; "{}" takes the group.
+_LINE_RULES = [(lid, re.compile(rx)) for lid, rx in (
+    ("kingston-fury-renegade-g5", r"\bfury renegade g5\b|\bsfyr2"),
+    ("kingston-fury-renegade", r"\bfury renegade\b|\bsfyr"),
+    ("kingston-kc3000", r"\bkc3000\b"),
+    ("kingston-nv3", r"\bnv3\b|\bsnv3s"),
+    ("kingston-nv2", r"\bnv2\b|\bsnv2s"),
+    ("kingston-nv1", r"\bnv1\b|\bsnvs\b"),
+    ("kingston-a2000", r"\ba2000\b"),
+    ("kingston-{}", r"\b(dc\d{4}m?e?)\b"),
+    ("adata-mars-980-pro", r"\bmars 980 pro\b"),
+    ("adata-mars-970-plus", r"\bmars 970 plus\b"),
+    ("adata-s70-blade", r"\bs70 ?blade\b|\bgammixs70b"),
+    ("adata-legend-{}", r"\blegend (\d{3}(?: pro)?)\b"),
+    ("adata-gammix-{}", r"\bgammix (s\d{2})\b"),
+    ("adata-spectrix", r"\bspectrix\b"),
+    ("samsung-9100-pro", r"\b9100 pro\b"),
+    ("samsung-990-evo-plus", r"\b990 evo plus\b"),
+    ("samsung-990-evo", r"\b990 evo\b"),
+    ("samsung-990-pro", r"\b990 pro\b"),
+    ("samsung-980-pro", r"\b980 pro\b"),
+    ("samsung-970-evo-plus", r"\b970 evo plus\b"),
+    ("samsung-970-evo", r"\b970 evo\b"),
+    ("samsung-970-pro", r"\b970 pro\b"),
+    ("samsung-980", r"\bsamsung\b.*\b980\b"),
+    ("samsung-oem", r"\bpm9\d\d[a-z]?\b"),
+    ("sandisk-optimus-gx-pro", r"\boptimus gx ?pro\b"),
+    ("sandisk-optimus-gx", r"\boptimus gx\b"),
+    ("sandisk-optimus-{}", r"\boptimus (\d{4})\b"),
+    ("sandisk-optimus", r"\boptimus\b"),
+    ("wd-sn{}", r"\bsn(\d{3,4}[xm]?)\b"),
+    ("sandisk-extreme", r"\bsdssdx3n|^(?=.*\bsandisk\b).*\bextreme\b"),
+    ("sandisk-plus", r"\bsandisk plus\b|\bsdssda3n"),
+    ("wd-{}", r"\bwd_?\s*(black|blue|green|red)\b|\bwestern digital (black|blue|green|red)\b"),
+    ("crucial-{}", r"^(?=.*(?:\bcrucial\b|\bct\d+[pt]\d)).*\b(t70[05]|t500|p310|p3 plus|p3|p5 plus|p5)\b"),
+    ("patriot-{}", r"^(?=.*\bpatriot\b).*\b(p[34]\d0(?: lite)?|vp4300(?: lite)?|viper)\b"),
+    ("corsair-{}", r"\b(mp[5-7]00(?: (?:pro|elite|core|mini|micro|gs))?(?: (?:lpx|nh|xt))?)\b"),
+    ("lexar-{}", r"\b(n[mq]\d{3,4}(?: pro)?)\b"),
+    ("netac-{}", r"^(?=.*\bnetac\b).*\b(nv\d{4}|n\d{3,4})\b"),
+    ("husky-thunderboost", r"\bthunderboost\b"),
+    ("msi-spatium-{}", r"\bspatium (m\d{3})\b"),
+    ("seagate-firecuda-{}", r"\bfirecuda (\d{3})\b"),
+    ("hiksemi-{}", r"\bhiksemi (wave(?: pro)?|future|dagger)\b"),
+)]
+_LINE_BRAND = re.compile(
+    r"\b(kingston|samsung|western digital|wd|sandisk|crucial|adata|xpg|corsair|lexar|kioxia|team ?group|"
+    r"netac|seagate|msi|patriot|gigabyte|hiksemi|hikvision|husky|rise ?mode|redragon|mancer|pichau|"
+    r"kingspec|fanxiang|keepdata|macrovip|ceamere|cusu|ediloca|pcyes|oscoo|winmemory|apacer|micron|"
+    r"sk ?hynix|solidigm|pny|dale7|hawking|nyvo|knup|kootion|movespeed|bestmemory|magix|westgatte|"
+    r"netcore|kingdian|goldenfir|multilaser|lenovo|dell)\b")
+_BRAND_IDS = {"western digital": "wd", "xpg": "adata", "teamgroup": "team-group", "skhynix": "sk-hynix",
+              "risemode": "rise-mode"}
+
+
+def storage_line(t: str) -> str | None:
+    for lid, rx in _LINE_RULES:
+        m = rx.search(t)
+        if m:
+            g = next((x for x in m.groups() if x), None) if m.groups() else None
+            return slug(lid.format(g)) if "{}" in lid else lid
+    b = _LINE_BRAND.search(t)
+    if b:
+        key = b.group(1)
+        return _BRAND_IDS.get(key) or _BRAND_IDS.get(key.replace(" ", "")) or slug(key)
+    return None
+
+
 def parse_storage(t: str, extra: str = "") -> Classification:
     if re.search(r"^storage\b|\bbaias\b|\bledger\b|\bnas\b.*\b(?:celeron|atom|ryzen|intel|torre)\b", t):
         return Classification("out_of_scope", "storage", reason="nas_or_enclosure")
@@ -479,7 +612,8 @@ def parse_storage(t: str, extra: str = "") -> Classification:
     mid = f"storage-{kind}" + (f"-gen{gen}" if gen else "") + f"-{label}"
     name = names[kind] + (f" Gen{gen}" if gen else "") + f" {label.upper()}"
     specs = {"interface": kind, "pcie_gen": gen, "capacity_gb": gb}
-    return Classification("classified", "storage", mid, name, specs)
+    ls = {"line": storage_line(t)} if kind != "hdd" else {}
+    return Classification("classified", "storage", mid, name, specs, {k: v for k, v in ls.items() if v})
 
 
 # ---------------------------------------------------------------- PSU
@@ -526,6 +660,8 @@ _PURE = re.compile(r"senoidal pura|onda pura|true sine|pure sine|senoidal real|"
 def parse_ups(t: str, extra: str = "") -> Classification:
     if re.search(r"\bmini ?no-?break\b|\bdc\b.*\b\d{1,3}\s*w\b|\bpoe\b", t):
         return Classification("out_of_scope", "ups", reason="dc_mini_ups")
+    if re.search(r"\bportao\b|\bportoes\b|\bgate\b|\bmotor\b", t):
+        return Classification("out_of_scope", "ups", reason="gate_opener_ups")
     m = _VA.search(t)
     va = int(m.group(1)) if m else None
     ls = {}
@@ -637,6 +773,9 @@ _DISK = [re.compile(r"\b(?:ssd|nvme|m\.2|hd|hdd)\s*(?:nvme\s*)?(?:de\s*)?(\d+(?:
 _STORAGE_BEFORE = re.compile(r"(?:ssd|nvme|m\.2|hd|hdd)\s*(?:nvme\s*)?(?:de\s*)?$")
 
 
+_PAIR_BEFORE = re.compile(r"(?<![\w.])(\d{1,2})\s*gb\s*/?\s*$")   # norm() turns "/" into a space
+
+
 def _ram_gb(t: str) -> int | None:
     """The machine's RAM: the earliest GB value tied to ram/memória/DDR that
     isn't a disk size ("SSD 240GB, Memória 8GB" -> 8)."""
@@ -646,6 +785,9 @@ def _ram_gb(t: str) -> int | None:
             if _STORAGE_BEFORE.search(t[max(0, m.start() - 14):m.start()]):
                 continue
             v = int(m.group(1))
+            prev = _PAIR_BEFORE.search(t[max(0, m.start() - 10):m.start()]) if m.start(1) == m.start() else None
+            if prev and v >= 128 and int(prev.group(1)) <= 32:
+                continue           # "16gb/256gb ddr5": the disk of a RAM/disk pair
             if 1 <= v <= 512:
                 cands.append((m.start(), v))
     return min(cands)[1] if cands else None
@@ -732,11 +874,12 @@ def parse_pc(t: str, extra: str = "") -> Classification:
     ram = _ram_gb(t)
     if ram:
         ls["ram_gb"] = ram
-    elif cls == "mini_pc":
-        gbs = [int(x) for x in _GB.findall(t)]
-        small = [g for g in gbs if g <= 128]
-        if small:
-            ls["ram_gb"] = min(small)
+    elif cls == "mini_pc":     # "mini pc 16gb 512gb": the smaller is the memory; a lone 128gb is the disk
+        caps = sorted({_cap_gb(m) for m in _CAP.finditer(t)})
+        if caps and caps[0] <= (128 if len(caps) >= 2 else 64):
+            ls["ram_gb"] = caps[0]
+    if _RYZEN_AI_MAX.search(t) or re.search(r"\bunificada\b|\bunified\b", t):
+        ls["unified_memory"] = True
     dm = _first(_DISK, t)
     if dm:
         ls["storage_gb"] = _cap_gb(dm)
@@ -776,6 +919,7 @@ def classify(raw: RawListing) -> Classification:
     flag = _flag(t, raw.source_category)
     if flag == "bundle" and cat == "pc":
         flag = None              # "PC + monitor combo" is still a complete computer
+    flag = flag or flag_whole_unit(t, cat)
     if flag:
         c = Classification("flagged", cat, reason=flag)
         if cat in _PARSERS:

@@ -17,7 +17,8 @@ from statistics import median
 
 from . import config, store
 from .notify import money, safe_text
-from .watch import SpecIndex, cond_group, condition_ok, matching_listings
+from .deals import price_stats, suspect_base
+from .watch import SpecIndex, cond_group, condition_ok, matching_tiers
 
 _CATS = {"gpu": "GPU", "cpu": "CPU", "mobo": "placa-mãe", "ram": "RAM", "storage": "armazenamento",
          "psu": "fonte", "ups": "nobreak", "pc": "computador"}
@@ -144,17 +145,22 @@ def build(conn: sqlite3.Connection, items: list[dict], now: str, rules: dict | N
     blocks = ["\n".join(head)]
 
     suspects = []
+    tier_by = dr.get("tier_by") or {}
     for item in items:
-        keys = matching_listings(conn, item, idx)
+        tiers = matching_tiers(conn, item, idx, tier_by)
+        keys = set(tiers)
         blocks.append(item_block(item, this, prev, keys))
         for group in ("new", "used"):
-            rows = [x for k, x in this.items() if k in keys and cond_group(x["condition"]) == group
-                    and condition_ok(item, x["condition"])]
-            if len(rows) >= 3:
-                med = median(float(x["price"]) for x in rows)
-                for x in rows:
-                    if float(x["price"]) < float(dr.get("suspect_below", 0.40)) * med:
-                        suspects.append((item, x, med))
+            rows = {k: x for k, x in this.items() if k in keys and cond_group(x["condition"]) == group
+                    and condition_ok(item, x["condition"])}
+            item_st = price_stats([float(x["price"]) for x in rows.values()])
+            for k, x in rows.items():
+                t = tiers[k]
+                tier_st = None if t is None else price_stats(
+                    [float(y["price"]) for j, y in rows.items() if tiers[j] == t], tier=t)
+                base = suspect_base(item_st, tier_st, 3)
+                if base and float(x["price"]) < float(dr.get("suspect_below", 0.40)) * base[0]:
+                    suspects.append((item, x, base))
 
     mv = market_moves(this, prev, names, int(r.get("moves_top", 5)), int(r.get("min_listings_for_move", 3)))
     if mv:
@@ -172,9 +178,9 @@ def build(conn: sqlite3.Connection, items: list[dict], now: str, rules: dict | N
         blocks.append("\n".join(lines))
 
     if suspects:
-        lines = [f"*Preços suspeitos (< {float(dr.get('suspect_below', 0.4)) * 100:.0f}% da mediana; sem alerta)*"]
-        for item, x, med in suspects[:8]:
-            lines.append(f"{item['name']}: {money(float(x['price']))} (mediana {money(med)}) {x['url']}")
+        lines = [f"*Preços suspeitos (< {float(dr.get('suspect_below', 0.4)) * 100:.0f}% do preço de referência; sem alerta)*"]
+        for item, x, (ref, label) in suspects[:8]:
+            lines.append(f"{item['name']}: {money(float(x['price']))} ({label} {money(ref)}) {x['url']}")
         blocks.append("\n".join(lines))
 
     blocks.append(source_health(conn, w1))

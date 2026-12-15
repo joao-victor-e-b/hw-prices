@@ -1,0 +1,6 @@
+# >>> hw-prices dispatch >>> (github.com/joao-victor-e-b/hw-prices ops/jayserver/crontab.txt; server clock UTC)
+17 */3 * * * $HOME/hw-prices-trigger/dispatch.sh scan.yml focus-used
+47 1,7,13,19 * * * $HOME/hw-prices-trigger/dispatch.sh scan.yml focus-new
+23 5,17 * * * $HOME/hw-prices-trigger/dispatch.sh scan.yml broad
+0 12 * * 1 $HOME/hw-prices-trigger/dispatch.sh report.yml report
+# <<< hw-prices dispatch <<<

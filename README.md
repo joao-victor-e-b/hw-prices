@@ -60,11 +60,16 @@ and spec text. Its statuses:
   missing, e.g. a 5060 Ti with no GB stated.
 - **unclassified**: no model was found; the reason is kept so the rules can
   be tuned.
-- **flagged**: the listing only *mentions* a model (backplates, water blocks,
-  cables, empty boxes, "defeito", "para peças", bundles). The model it
-  mentions is kept.
+- **flagged**: the listing only *mentions* a model or isn't one whole unit
+  (backplates, water blocks, cables, empty boxes, a UPS's circuit board,
+  "defeito", "para peças", "sem testar", lots of several units, kits of CPU +
+  board + memory, barebones and PCs "sem memória/SSD", UPSes "sem bateria").
+  The model it mentions is kept.
 - **out_of_scope**: notebook RAM, PSUs under 650 W, notebooks, external
-  drives, NAS units.
+  drives, NAS units, UPSes for gate motors.
+
+SSDs also get their product line (`kingston-nv3`, `samsung-990-pro`, … or the
+brand alone) in the listing specs: the price tier the deal rule compares within.
 
 After changing the rules, run `python -m src.run --reclassify` to redo every
 stored listing, and `python -m src.run --stats` for counts and unclassified
@@ -78,7 +83,8 @@ listings are classified, and 77.8 % of Enjoei's (free-text titles).
 | `hw.db` → `catalog` | one row per model; specs as JSON |
 | `hw.db` → `listings` | one row per listing ever seen: the title as seen, status, model or reason, condition, seller, city/UF, first and last seen |
 | `hw.db` → `latest_obs` | each listing's latest observation (what the next one is compared with) |
-| `hw.db` → `run_log` | per source per run: ok / blocked / error, counts, requests, seconds |
+| `hw.db` → `run_log` | per source per run: ok / blocked / error, counts, requests, seconds, and the schedule slot it served |
+| `hw.db` → `report_log` | each weekly report: slot, sent (WhatsApp) / fallback (ntfy) / failed / missing, minutes late, why WhatsApp failed |
 | `hw.db` → `alerts_sent` | deal pings sent (dedup) |
 | `obs/YYYY-MM.db` → `observations` | cash/Pix price, card price and installments, shipping, stock (UTC); written on change plus one keepalive a day; one file per month |
 
@@ -106,6 +112,11 @@ as `specs` / `min` / `max`), `condition` (new | used | any),
   30 days.
 - A price under 40 % of the median is marked suspect: it appears in the
   weekly report and is never pinged.
+- Price tiers (`tier_by`): for SSDs (product line) and boards (chipset), both
+  checks compare a listing with its own tier, since one item spans a R$ 1.000
+  Kingston NV3 and a R$ 3.000 Samsung 990 Pro, or A620 and X870E boards. The
+  median rule then needs 5 listings in the tier; the suspect check uses the
+  tier's median (3+ listings) or else the item's 25th percentile.
 - Each listing is pinged once; it is pinged again only after a further 5 % drop.
 
 Prices compared are the cash/Pix price; shipping is shown, never added.
@@ -119,9 +130,26 @@ Prices compared are the cash/Pix price; shipping is shown, never added.
 | `broad` | 05:23, 17:23 | every category of every enabled cloud source |
 | report | Mondays 12:00 (09:00 BRT) | `report.yml` |
 
-Scheduled runs sleep a random 0–10 min first. Manual runs (Actions → scan →
-Run workflow) can do `broad`, `focus-used`, `focus-new`, `dry-broad`, `probe`
-or `test-alert`. Report → Run workflow prints the report (dry by default).
+**Who starts them.** GitHub's own crons start runs late or not at all (first
+week: 30 scheduled scans of ~108, broad runs 3–6 h late, Monday's report on
+Tuesday 09:17). So jayserver (always on) starts each slot on time with
+`workflow_dispatch` ([`ops/jayserver/`](ops/jayserver/): `dispatch.sh` plus
+four cron lines, a fine-grained token limited to this repo's Actions). The
+GitHub crons stay as a fallback. Every run names its slot (the cron time it
+serves). The first job of each workflow (`src/slots.py`) skips a slot that
+`run_log` or `report_log` already shows as done, so a slot runs once whichever
+trigger comes first. Slot scans still sleep a random 0–10 min.
+
+**Late or missing report.** A report that goes out 30+ min after its slot
+says so in its first line. Every report is logged in `report_log`. A report
+that isn't on WhatsApp turns the run red, and the ntfy copies carry the
+reason in their title (e.g. the CallMeBot account is paused). If no report
+went out an hour after Monday's slot, the next scan pings ntfy and WhatsApp
+once.
+
+Manual runs (Actions → scan → Run workflow) can do `broad`, `focus-used`,
+`focus-new`, `dry-broad`, `probe` or `test-alert`; without a slot they always
+run. Report → Run workflow prints the report (dry by default).
 
 ## Local use
 
