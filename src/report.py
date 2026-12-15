@@ -138,7 +138,7 @@ def build(conn: sqlite3.Connection, items: list[dict], now: str, rules: dict | N
     head = [f"📊 *Hardware BR* — semana até {t_now.strftime('%d/%m/%Y')}",
             f"{total} anúncios vistos; {by.get('classified', 0)} classificados, "
             f"{by.get('ambiguous', 0)} ambíguos, {by.get('unclassified', 0)} sem modelo, "
-            f"{by.get('flagged', 0)} acessórios/defeito."]
+            f"{by.get('flagged', 0)} acessórios, kits, lotes ou defeito."]
     if first and first > w0:
         head.append("(histórico começou em " + store.parse_ts(first).strftime("%d/%m") +
                     ": variações semanais aparecem a partir da 2ª semana)")
